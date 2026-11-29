@@ -83,9 +83,12 @@ def preprocess_data(df: pd.DataFrame) -> pd.DataFrame:
         # Filter out players where position_group is still 'BENCH' (likely missing player info or deep bench)
         df = df[df["position_group"] != "BENCH"]  # type: ignore
 
-    # Remove rows with no minutes (DNP)
+    # Remove rows where the player did not play (DNP / inactive).
+    # parse_minutes maps "", "0:00", None and NaN to 0.0 (never NaN), so the
+    # filter must be on > 0: a DNP is not a 0-point performance and would drag
+    # the target and every rolling feature down.
     if "minutes" in df.columns:
-        df = df[df["minutes"].notna()]  # type: ignore
+        df = df[df["minutes"] > 0]  # type: ignore
 
     # Change column date type to datetime
     if "game_date" in df.columns:

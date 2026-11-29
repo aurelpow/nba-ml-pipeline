@@ -63,13 +63,15 @@ class TestFeatureEngineering(unittest.TestCase):
         self.assertIn("opponent", df.columns)
 
     def test_missed_games(self):
-        # BigQuery stores missed games as empty strings, local CSV as NaN;
-        # both must be parsed to 0.0 minutes
-        for missed in ["", np.nan]:
-            box = self.box.assign(minutes=["30:00", missed, "0:00"])
+        # BigQuery stores missed games as empty strings, local CSV as NaN, and
+        # some rows as "0:00": all are DNPs and must be dropped, at training and
+        # at prediction time (both go through preprocess_data)
+        for missed in ["", np.nan, None, "0:00"]:
+            box = self.box.assign(minutes=["34:12", missed, "0:00"])
             df = preprocess_data(merge_data(box, self.adv, self.players))
             self.assertTrue(pd.api.types.is_float_dtype(df["minutes"]))
-            self.assertEqual(df["minutes"].tolist(), [30.0, 0.0, 0.0])
+            self.assertEqual(df["minutes"].tolist(), [34.2])
+            self.assertEqual(df["gameId"].tolist(), ["0022300001"])
 
         # Volatility only sees played games, not a 0 for the missed one
         df = pd.DataFrame(
