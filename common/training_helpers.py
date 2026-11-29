@@ -1,6 +1,7 @@
 """Helper functions for training pipelines - implements read/transform/persist pattern."""
 
 import logging
+import os
 import pandas as pd
 import numpy as np
 from typing import Dict, List, Tuple, Any, Optional
@@ -12,8 +13,12 @@ from common.feature_engineering import (
 )
 from common.model_utils import (
     fixed_time_split, tune_hyperparameters, train_model,
-    evaluate_model, save_model_artifact
+    evaluate_model, save_model_artifact, load_model_artifact
 )
+
+# Params that define the model (objective / quantile) rather than being tuned:
+# always taken from the current DEFAULT_PARAMS, never from a previous artifact.
+FIXED_PARAM_KEYS: Tuple[str, ...] = ('objective', 'alpha')
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +136,51 @@ def split_train_test(
     return X_train, X_test, y_train, y_test, split_info
 
 
+def resolve_default_params(
+    model_path: str,
+    target_variable: str,
+    save_mode: str,
+    default_params: Dict[str, Any]
+) -> Tuple[Dict[str, Any], str]:
+    """
+    Pick the hyperparameters for a run without tuning.
+
+    Reuses the tuned params stored in the previous model artifact at
+    model_path (if any), so tuning can run weekly instead of daily. The fixed
+    params (objective, alpha) always come from default_params, so changing
+    them in code takes effect even when old tuned params are reused.
+
+    Args:
+        model_path: Model path of the previous artifact (local dir or gs://)
+        target_variable: Target name (artifact file is <target>_model.pkl)
+        save_mode: 'local' or 'bq' (where to read the artifact from)
+        default_params: DEFAULT_PARAMS for this target
+
+    Returns:
+        Tuple of (params, source) with source 'previous_artifact' or 'default'
+    """
+    # Same location save_model_artifact writes to (it always appends the file
+    # name, even when model_path ends in .pkl)
+    artifact_path = os.path.join(model_path, f"{target_variable}_model.pkl")
+    try:
+        artifact = load_model_artifact(artifact_path, target_variable, mode=save_mode)
+    except Exception as e:  # no previous artifact, unreadable file, GCS NotFound...
+        logger.info(f"No previous artifact to reuse params from ({e}); using defaults.")
+        return dict(default_params), 'default'
+
+    previous = artifact.get('best_params') or (artifact.get('metrics') or {}).get('best_params')
+    if artifact.get('target') not in (None, target_variable) or not isinstance(previous, dict) or not previous:
+        logger.info("Previous artifact has no usable best_params; using defaults.")
+        return dict(default_params), 'default'
+
+    params = {k: v for k, v in previous.items() if k not in FIXED_PARAM_KEYS}
+    for key in FIXED_PARAM_KEYS:
+        if key in default_params:
+            params[key] = default_params[key]
+    logger.info(f"Reusing tuned params from the previous artifact: {params}")
+    return params, 'previous_artifact'
+
+
 def train_and_evaluate(
     X_train: pd.DataFrame,
     y_train: pd.Series,
@@ -172,7 +222,7 @@ def train_and_evaluate(
         # Carry fixed params (objective, alpha) that are not part of the search space.
         # Using `default_params and key in default_params` lets Pylance narrow the type
         # to Dict[str, Any] inside the branch, avoiding the Optional subscript error.
-        for key in ('objective', 'alpha'):
+        for key in FIXED_PARAM_KEYS:
             if default_params and key in default_params:
                 best_params.setdefault(key, default_params[key])
     else:
@@ -241,7 +291,8 @@ def persist_model(
         categorical_cols=categorical_cols,
         filepath=model_path,
         save_mode=save_mode,
-        encoder=encoder
+        encoder=encoder,
+        best_params=metrics.get('best_params')
     )
     logger.info("Model saved successfully!")
     

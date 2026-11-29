@@ -278,7 +278,8 @@ def save_model_artifact(model: Any, metrics: Dict[str, Any],
                         filepath: str,
                         save_mode: str = "local",
                         scaler: Any = None, 
-                        encoder: OneHotEncoder | None = None) -> None:
+                        encoder: OneHotEncoder | None = None,
+                        best_params: Optional[Dict[str, Any]] = None) -> None:
     """
     Save trained model, scaler, feature columns, and metrics to disk or GCS.
     
@@ -293,6 +294,8 @@ def save_model_artifact(model: Any, metrics: Dict[str, Any],
         save_mode: save mode ('local' or 'bq')
         scaler: optional scaler object
         encoder: optional OneHotEncoder object
+        best_params: hyperparameters the model was trained with, reused by
+            later runs that skip tuning (see resolve_default_params)
     """
     # Define full filepath
     full_path = os.path.join(filepath, f"{target}_model.pkl")
@@ -308,6 +311,7 @@ def save_model_artifact(model: Any, metrics: Dict[str, Any],
         'target': target,
         'key_stats': key_stats,
         'categorical_cols': categorical_cols,
+        'best_params': best_params,
         'training_date': datetime.now().isoformat()
     }
 

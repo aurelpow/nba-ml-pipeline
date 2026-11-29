@@ -17,7 +17,8 @@ from common.training_helpers import (
     transform_data,
     split_train_test,
     train_and_evaluate,
-    persist_model
+    persist_model,
+    resolve_default_params
 )
 
 from src.targets.fantasy_points import compute_fantasy_points
@@ -180,7 +181,17 @@ class UnifiedModelTrainer:
                 feature_cols=self.feature_cols
             )
             
-            # 4. Train and evaluate
+            # 4. Train and evaluate. Without tuning, reuse the tuned params of
+            # the previous artifact (tuning is meant to run weekly).
+            if tune_params:
+                params, params_source = self.default_params, 'tuned'
+            else:
+                params, params_source = resolve_default_params(
+                    model_path=self.model_path,
+                    target_variable=self.target_variable,
+                    save_mode=self.save_mode,
+                    default_params=self.default_params
+                )
             model, metrics = train_and_evaluate(
                 X_train=X_train,
                 y_train=y_train,
@@ -188,8 +199,9 @@ class UnifiedModelTrainer:
                 y_test=y_test,
                 tune_params=tune_params,
                 n_iter=n_iter,
-                default_params=self.default_params
+                default_params=params
             )
+            metrics['params_source'] = params_source
             
             # 5. Update metrics with split info. The legacy best_r2 / best_rmse
             # columns get the fixed-split test metrics.
