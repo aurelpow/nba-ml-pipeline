@@ -7,7 +7,8 @@ import pandas as pd
 import numpy as np
 from unittest.mock import patch
 from src.training.train import UnifiedModelTrainer
-from common.model_utils import load_model_artifact, train_model
+from common.model_utils import load_model_artifact, train_model, fixed_time_split
+from common.constants import TEST_SPLIT_GAME_DATES
 from common.training_helpers import train_and_evaluate
 from common.io_utils import BoxscoreFileName, AdvancedBoxscoreFileName, PlayersFileName
 
@@ -99,6 +100,25 @@ class TestRefit(unittest.TestCase):
         self.assertFalse(metrics["refit_on_full_data"])
 
 
+class TestFixedSplit(unittest.TestCase):
+    """The last TEST_SPLIT_GAME_DATES game dates are the test set."""
+
+    def test_fixed_split(self):
+        dates = pd.date_range("2025-10-21", periods=100)
+        df = pd.DataFrame({"game_date": np.repeat(dates, 3)})
+
+        info = fixed_time_split(df)
+        self.assertEqual(TEST_SPLIT_GAME_DATES, 30)
+        self.assertEqual(info["split_date"], dates[-30])
+        self.assertEqual(info["best_split_date"], dates[-30])
+        self.assertAlmostEqual(info["best_test_size"], 0.30)
+        self.assertIsNone(info["best_r2"])
+
+        # Short history: at least one date stays in train
+        info = fixed_time_split(df[df["game_date"] < dates[10]])
+        self.assertEqual(info["split_date"], dates[1])
+
+
 class TestUnifiedTraining(unittest.TestCase):
     """Test unified training for both points and fantasy_points targets."""
 
@@ -166,6 +186,19 @@ class TestUnifiedTraining(unittest.TestCase):
         )
         self.assertIsNotNone(artifact["encoder"])
         self.assertIs(type(artifact["encoder"]), type(trainer.encoder))
+
+    def test_metrics_columns(self):
+        """Legacy dashboard columns are still written, from the fixed split."""
+        self._run_trainer("fantasy_points")
+        metrics = pd.read_csv("databases/model_training_metrics_df.csv")
+        for col in ["best_test_size", "best_split_date", "best_r2", "best_rmse",
+                    "split_date", "refit_on_full_data", "full_samples"]:
+            self.assertIn(col, metrics.columns)
+        row = metrics.iloc[-1]
+        self.assertEqual(row["best_split_date"], row["split_date"])
+        self.assertAlmostEqual(row["best_r2"], row["test_r2"])
+        self.assertAlmostEqual(row["best_rmse"], row["test_rmse"])
+        self.assertEqual(row["full_samples"], row["train_samples"] + row["test_samples"])
 
     def test_invalid_target_raises_error(self):
         """Test that invalid target raises ValueError."""

@@ -178,7 +178,10 @@ class UnifiedModelTrainer:
                 default_params=DEFAULT_PARAMS[self.target]
             )
             
-            # 5. Update metrics with split info
+            # 5. Update metrics with split info. The legacy best_r2 / best_rmse
+            # columns get the fixed-split test metrics.
+            split_info['best_r2'] = metrics.get('test_r2')
+            split_info['best_rmse'] = metrics.get('test_rmse')
             metrics.update(split_info)
             
             # 6. Persist model

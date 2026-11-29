@@ -67,6 +67,11 @@ target_variable_fantasy: str = "fantasy_points"
 rolling_windows_fantasy: list[int] = [3, 7, 15, 30]
 rolling_windows_points: list[int] = [5, 10, 20]
 
+# Fixed time split for training metrics: the last N game dates are the test set.
+# Fixed (not chosen by test score) so daily runs are comparable and the offline
+# metrics are not optimistic. The served model is refit on all dates afterwards.
+TEST_SPLIT_GAME_DATES: int = 30
+
 # Measure types for predictions output (narrow format)
 MEASURE_PREDICTED_POINTS: int = 1
 MEASURE_PREDICTED_FANTASY_POINTS: int = 2

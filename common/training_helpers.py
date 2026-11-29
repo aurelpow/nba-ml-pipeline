@@ -11,7 +11,7 @@ from common.feature_engineering import (
     get_feature_cols
 )
 from common.model_utils import (
-    find_best_split, tune_hyperparameters, train_model,
+    fixed_time_split, tune_hyperparameters, train_model,
     evaluate_model, save_model_artifact
 )
 
@@ -105,24 +105,21 @@ def split_train_test(
     feature_cols: List[str]
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series, Dict[str, Any]]:
     """
-    Perform time-based train/test split.
-    
+    Perform the fixed time-based train/test split (last TEST_SPLIT_GAME_DATES
+    game dates are the test set).
+
     Args:
         df: Transformed dataframe
         target_variable: Name of target column
         feature_cols: List of feature column names
-        
+
     Returns:
         Tuple of (X_train, X_test, y_train, y_test, split_info)
     """
     logger.info("Performing train/test split...")
-    split_info = find_best_split(df, target_variable, feature_cols)
-    
-    # Create final split
-    unique_dates = np.sort(df['game_date'].unique())
-    idx = int((1 - split_info['best_test_size']) * len(unique_dates))
-    split_date = unique_dates[idx]
-    
+    split_info = fixed_time_split(df)
+    split_date = split_info['split_date']
+
     train_df = df[df['game_date'] < split_date]
     test_df = df[df['game_date'] >= split_date]
     
@@ -130,9 +127,7 @@ def split_train_test(
     y_train = train_df[target_variable]
     X_test = test_df[feature_cols].replace([np.inf, -np.inf], np.nan).fillna(0)
     y_test = test_df[target_variable]
-    
-    split_info['split_date'] = split_date
-    
+
     return X_train, X_test, y_train, y_test, split_info
 
 

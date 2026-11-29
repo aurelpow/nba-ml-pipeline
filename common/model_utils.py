@@ -16,72 +16,47 @@ from sklearn.preprocessing import OneHotEncoder
 
 from common.config import DevWriteError, get_config
 from common.io_utils import _parse_gcs_uri
+from common.constants import TEST_SPLIT_GAME_DATES
 
 logger = logging.getLogger(__name__)
 
-def find_best_split(df: pd.DataFrame, target: str, 
-                    feature_cols: List[str], 
-                    test_sizes: List[float] = [0.15, 0.20, 0.25]) -> Dict[str, Any]:
+def fixed_time_split(df: pd.DataFrame,
+                     n_test_dates: int = TEST_SPLIT_GAME_DATES) -> Dict[str, Any]:
     """
-    Find optimal train/test split based on time-based evaluation.
-    
+    Fixed time-based split: the last `n_test_dates` game dates are the test set.
+
+    Replaces the old search over test sizes, which picked the split with the
+    best test R² (optimistic metrics, and test_samples jumped between runs).
+    At least one date is always kept for training.
+
+    The returned dict keeps the legacy metric columns read by the dashboard
+    (best_test_size, best_split_date, best_r2, best_rmse, split_date).
+    best_r2 / best_rmse are filled with the test metrics once the model is
+    evaluated (see UnifiedModelTrainer.run).
+
     Args:
-        df: preprocessed DataFrame with game_date column
-        target: target variable name
-        feature_cols: list of feature column names
-        test_sizes: candidate test set sizes to evaluate
-        
+        df: preprocessed DataFrame with a game_date column
+        n_test_dates: number of most recent game dates in the test set
+
     Returns:
-        dict with keys: best_test_size, best_split_date, best_r2, best_rmse
+        dict with keys: split_date, best_test_size, best_split_date,
+        best_r2, best_rmse
     """
-    # Initialize tracking variables
-    best_size = None
-    best_r2 = -np.inf
-    best_rmse = np.inf
-    best_split_date = None
-    
-    # Unique sorted game dates for splitting
     unique_dates = np.sort(df['game_date'].unique())
-    
-    # Find best split
-    logger.info(f"🔍 Searching for best split across {len(test_sizes)} test sizes...")
-    for ts in test_sizes:
-        idx = int((1 - ts) * len(unique_dates))
-        split_date = unique_dates[idx]
-        
-        train_df = df[df['game_date'] < split_date]
-        test_df = df[df['game_date'] >= split_date]
-        
-        X_tr, y_tr = train_df[feature_cols], train_df[target]
-        X_te, y_te = test_df[feature_cols], test_df[target]
-        
-        # Clean data
-        X_tr = X_tr.replace([np.inf, -np.inf], np.nan).fillna(0)
-        X_te = X_te.replace([np.inf, -np.inf], np.nan).fillna(0)
-        
-        # Quick baseline model for split evaluation
-        model = LGBMRegressor(objective='regression', n_estimators=200, verbose=-1)
-        model.fit(X_tr, y_tr)
-        
-        y_pred = np.asarray(model.predict(X_te)).ravel()
-        rmse = np.sqrt(mean_squared_error(y_te, y_pred))
-        r2 = r2_score(y_te, y_pred)
-        
-        logger.info(f"  test_size={ts:.2f} → R²={r2:.4f}, RMSE={rmse:.4f}")
-        
-        if r2 > best_r2:
-            best_r2 = r2
-            best_rmse = rmse
-            best_size = ts
-            best_split_date = split_date
-    
-    logger.info(f"✅ Best split: test_size={best_size} (R²={best_r2:.4f})")
-    
+    if len(unique_dates) < 2:
+        raise ValueError("Need at least 2 game dates for a train/test split.")
+
+    n_test = min(n_test_dates, len(unique_dates) - 1)
+    split_date = unique_dates[-n_test]
+    logger.info(f"Fixed split: last {n_test} game dates are the test set "
+                f"(from {pd.Timestamp(split_date).date()})")
+
     return {
-        'best_test_size': best_size,
-        'best_split_date': best_split_date,
-        'best_r2': best_r2,
-        'best_rmse': best_rmse
+        'split_date': split_date,
+        'best_test_size': n_test / len(unique_dates),
+        'best_split_date': split_date,
+        'best_r2': None,
+        'best_rmse': None,
     }
 
 def tune_hyperparameters(X_train: pd.DataFrame, y_train: pd.Series,
