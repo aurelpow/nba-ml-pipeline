@@ -6,6 +6,9 @@ ml_dev/notebooks/InferenceModelFutureGames.ipynb
 # img and models folder from ml_dev 
 ml_dev/img/
 ml_dev/models/
+# Backtest outputs: model artifacts and per-player predictions (summary CSVs are kept)
+ml_dev/backtests/**/models/
+ml_dev/backtests/**/predictions_*.csv
 
 # Temporary output files
 output.txt
