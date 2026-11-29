@@ -27,7 +27,9 @@ key_stats_points: dict[str, str] = {
 }
 
 # Categorical features for points ML models
-categorical_cols_points: list[str] = ["is_home", "season"]
+# game_type: regular / playoffs / playin (from gameId). The real `season` is not
+# a categorical feature: one-hot encoding it would make a new season all zeros.
+categorical_cols_points: list[str] = ["is_home", "game_type"]
 
 # target variable for points ML models
 target_variable_points: str = "points"
@@ -59,7 +61,7 @@ key_stats_fantasy: dict[str, str] = {
 
 
 # Categorical features for fantasy ML models
-categorical_cols_fantasy: list[str] = ["is_home", "season", "position_group"]
+categorical_cols_fantasy: list[str] = ["is_home", "game_type", "position_group"]
 
 # target variable for fantasy ML models
 target_variable_fantasy: str = "fantasy_points"

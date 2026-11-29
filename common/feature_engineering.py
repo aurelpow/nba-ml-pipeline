@@ -113,9 +113,20 @@ def preprocess_data(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+# Third digit of a (10-digit) NBA gameId -> game type
+GAME_TYPE_CODES: Dict[str, str] = {"2": "regular", "4": "playoffs", "5": "playin"}
+
+
 def add_game_id_columns(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Add the columns derived from gameId (currently `season`).
+    Add the columns derived from gameId, e.g. 0022600187:
+      - game_type: digit 3 -> "regular" (2), "playoffs" (4), "playin" (5),
+        anything else "other". Categorical model feature.
+      - season: 2000 + digits 4-5 (2026 for the 2026-27 season). Used for
+        grouping only, never one-hot encoded (a new season would be unseen).
+
+    Ids are zero-padded to 10 digits first: BigQuery stores "0022600187", while
+    local CSVs load it as the integer 22600187.
 
     Shared by preprocess_data (history) and the inference "tonight" rows, so
     both get the exact same value for the same gameId.
@@ -127,7 +138,28 @@ def add_game_id_columns(df: pd.DataFrame) -> pd.DataFrame:
         pd.DataFrame: DataFrame with the derived columns added.
     """
     if "gameId" in df.columns:
-        df["season"] = df["gameId"].astype(str).str[1:3].astype(int) + 2000
+        gid = df["gameId"].astype(str).str.split(".").str[0].str.zfill(10)
+        df["game_type"] = gid.str[2].map(GAME_TYPE_CODES).fillna("other")
+        df["season"] = gid.str[3:5].astype(int) + 2000
+    return df
+
+
+def add_games_into_season(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Add `games_into_season`: number of games the player played earlier in the
+    same season (0 for the first one). Rows are history only (DNPs are already
+    dropped), plus at inference a tonight row, which counts all earlier games.
+
+    Args:
+        df (pd.DataFrame): DataFrame with personId, season and game_date.
+
+    Returns:
+        pd.DataFrame: DataFrame with a games_into_season column.
+    """
+    if not {"personId", "season", "game_date"}.issubset(df.columns):
+        return df
+    df = df.sort_values(["personId", "game_date"])
+    df["games_into_season"] = df.groupby(["personId", "season"]).cumcount()
     return df
 
 
@@ -183,7 +215,7 @@ def create_historical_features(
     # Use dynamic target column name for the aggregation
     avg_col_name = f"avg_{target_col}_opp_position"
 
-    # Include season in the grouping for the base aggregation to ensure we have it for the next steps
+    # Include the real season (from gameId[3:5]) for the season-specific "all" mean
     df_avg = (
         df_hist.groupby(
             ["position_group", "opponent", "game_date", "season"], as_index=False
@@ -402,8 +434,9 @@ def get_feature_cols(
     for stat in engineering_stats:
         feature_cols.append(f"{stat}_per_poss")
 
-    # Add rest_days as a feature
+    # Add rest_days and the player's game count within the season
     feature_cols.append("rest_days")
+    feature_cols.append("games_into_season")
 
     return feature_cols
 
@@ -433,6 +466,7 @@ def build_features(
         pd.DataFrame: DataFrame with all model features added.
     """
     df = add_rest_days(df)
+    df = add_games_into_season(df)
     df = create_historical_features(df, target_col=target_col)
     df = normalize_features(df, key_stats)
     df = compute_rolling_stats(df, key_stats, windows=rolling_windows)

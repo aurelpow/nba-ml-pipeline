@@ -148,6 +148,26 @@ class TestBuildInferenceFeatures(unittest.TestCase):
         self.assertAlmostEqual(row["avg_points_opp_position_last_10_per36"], 20.0)
         self.assertAlmostEqual(row["avg_points_opp_position_all_per36"], 20.0)
 
+    def test_season_reset(self):
+        # Last season (2025-26) guards scored 40 vs T3: last_10 crosses seasons,
+        # the "all" average restarts with the real season
+        last_season = _box().iloc[[1]].assign(
+            gameId="0022500900", game_date="2026-03-01", points=40
+        )
+        box = pd.concat([last_season, _box()], ignore_index=True)
+        adv = pd.concat(
+            [_adv().iloc[[1]].assign(gameId="0022500900", game_date="2026-03-01"), _adv()],
+            ignore_index=True,
+        )
+        history = preprocess_data(merge_data(box, adv, _players()))
+        row = build_inference_features(
+            history, _future_games(), "points", self.key_stats, [3]
+        ).iloc[0]
+        self.assertAlmostEqual(row["avg_points_opp_position_last_10_per36"], 30.0)
+        self.assertAlmostEqual(row["avg_points_opp_position_all_per36"], 20.0)
+        self.assertEqual(row["season"], 2026)
+        self.assertEqual(row["games_into_season"], 3)
+
     def test_game_context(self):
         row = self._tonight()
         self.assertEqual(row["opponent"], T3)
@@ -188,7 +208,7 @@ class TestPredictorTonightFeatures(unittest.TestCase):
         train_cats = pd.DataFrame(
             {
                 "is_home": [True, False, True],
-                "season": [2002, 2002, 2002],
+                "game_type": ["regular", "regular", "playoffs"],
                 "position_group": ["G", "F", "C"],
             }
         )
@@ -213,6 +233,8 @@ class TestPredictorTonightFeatures(unittest.TestCase):
         self.assertEqual(X["is_home_False"], 1.0)
         self.assertEqual(X["is_home_True"], 0.0)
         self.assertEqual(X["rest_days"], 1)
+        self.assertEqual(X["games_into_season"], 3)
+        self.assertEqual(X["game_type_regular"], 1.0)
         self.assertAlmostEqual(
             X["avg_fantasy_points_opp_position_last_10_per36"], fantasy.iloc[1]
         )

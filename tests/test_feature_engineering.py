@@ -11,7 +11,10 @@ from common.feature_engineering import (
     get_feature_cols,
     get_volatility,
     count_games_played,
+    add_game_id_columns,
+    add_games_into_season,
 )
+from common.constants import TARGET_CONFIGS
 
 
 class TestFeatureEngineering(unittest.TestCase):
@@ -61,6 +64,47 @@ class TestFeatureEngineering(unittest.TestCase):
         self.assertIn("season", df.columns)
         self.assertIn("is_home", df.columns)
         self.assertIn("opponent", df.columns)
+
+    def test_game_id_columns(self):
+        # BigQuery string ids and local-CSV integer ids give the same values
+        df = add_game_id_columns(
+            pd.DataFrame(
+                {
+                    "gameId": [
+                        "0022600187",
+                        22600187,
+                        "0042500101",
+                        "0052500101",
+                        22500001.0,
+                        "0012600001",
+                    ]
+                }
+            )
+        )
+        self.assertEqual(
+            df["game_type"].tolist(),
+            ["regular", "regular", "playoffs", "playin", "regular", "other"],
+        )
+        self.assertEqual(df["season"].tolist(), [2026, 2026, 2025, 2025, 2025, 2026])
+
+        # season is for grouping only; game_type is the categorical feature
+        for target in ("points", "fantasy_points"):
+            cats = TARGET_CONFIGS[target]["categorical_cols"]
+            self.assertIn("game_type", cats)
+            self.assertNotIn("season", cats)
+
+    def test_games_into_season(self):
+        df = pd.DataFrame(
+            {
+                "personId": [1, 1, 1, 1, 2],
+                "gameId": ["0022500001", "0022500002", "0022600001", "0022600002", "0022600001"],
+                "game_date": pd.to_datetime(
+                    ["2026-03-01", "2026-03-03", "2026-10-25", "2026-10-27", "2026-10-25"]
+                ),
+            }
+        )
+        df = add_games_into_season(add_game_id_columns(df)).sort_index()
+        self.assertEqual(df["games_into_season"].tolist(), [0, 1, 0, 1, 0])
 
     def test_missed_games(self):
         # BigQuery stores missed games as empty strings, local CSV as NaN, and
