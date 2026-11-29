@@ -74,6 +74,11 @@ FANTASY_QUANTILE_ALPHA: float = 0.5
 rolling_windows_fantasy: list[int] = [3, 7, 15, 30]
 rolling_windows_points: list[int] = [5, 10, 20]
 
+# Per-36 stats are only computed for appearances of at least this many minutes
+# (2 points in 1 minute would be 72 per 36). Shorter ones get NaN, which the
+# rolling means skip.
+MIN_MINUTES_PER36: float = 5
+
 # Fixed time split for training metrics: the last N game dates are the test set.
 # Fixed (not chosen by test score) so daily runs are comparable and the offline
 # metrics are not optimistic. The served model is refit on all dates afterwards.

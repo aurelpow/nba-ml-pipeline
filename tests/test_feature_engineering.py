@@ -14,7 +14,7 @@ from common.feature_engineering import (
     add_game_id_columns,
     add_games_into_season,
 )
-from common.constants import TARGET_CONFIGS
+from common.constants import TARGET_CONFIGS, MIN_MINUTES_PER36
 
 
 class TestFeatureEngineering(unittest.TestCase):
@@ -165,6 +165,30 @@ class TestFeatureEngineering(unittest.TestCase):
         # Check calculation: 10 points in 20 mins -> 18 per 36
         row1 = df.iloc[0]
         self.assertAlmostEqual(row1["points_per36"], 10 / 20 * 36)
+
+    def test_short_appearances(self):
+        df = pd.DataFrame(
+            {
+                "personId": ["p1"] * 4,
+                "game_date": pd.date_range("2023-01-01", periods=4),
+                "minutes": [30.0, 1.0, 4.99, 5.0],
+                "possessions": [60, 2, 0, 10],
+                "points": [15, 2, 3, 5],
+            }
+        )
+        df = normalize_features(df, {"points": "raw stats"})
+        self.assertEqual(MIN_MINUTES_PER36, 5)
+        # 2 points in 1 minute is not 72 per 36
+        self.assertAlmostEqual(df["points_per36"].iloc[0], 18.0)
+        self.assertTrue(df["points_per36"].iloc[1:3].isna().all())
+        self.assertAlmostEqual(df["points_per36"].iloc[3], 36.0)
+        # 0 possessions gives NaN, not inf
+        self.assertTrue(np.isnan(df["points_per_poss"].iloc[2]))
+        self.assertFalse(np.isinf(df["points_per_poss"]).any())
+
+        # Rolling means skip the NaN games
+        df = compute_rolling_stats(df, {"points": "raw stats"}, windows=[3])
+        self.assertAlmostEqual(df["points_per36_rolling_3"].iloc[3], 18.0)
 
     def test_compute_rolling_stats(self):
         df = merge_data(self.box, self.adv, self.players)

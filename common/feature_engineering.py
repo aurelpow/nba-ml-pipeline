@@ -5,6 +5,7 @@ from typing import List, Dict, Tuple, Any
 from numpy.typing import NDArray
 from sklearn.preprocessing import OneHotEncoder
 from common.utils import parse_minutes
+from common.constants import MIN_MINUTES_PER36
 
 logger = logging.getLogger(__name__)
 
@@ -281,10 +282,19 @@ def normalize_features(df: pd.DataFrame, key_stats: Dict[str, str]) -> pd.DataFr
     raw_stats = {k for k, v in key_stats.items() if "raw" in v.lower()}
     eng_stats = {k for k, v in key_stats.items() if "engineering" in v.lower()}
 
+    # Per-36 only for appearances of at least MIN_MINUTES_PER36 minutes, and
+    # per-possession only when possessions > 0. Otherwise NaN (never inf): the
+    # rolling means skip NaN and the model input fills what is left with 0.
+    minutes = df["minutes"].where(df["minutes"] >= MIN_MINUTES_PER36)
+    if "possessions" in df.columns:
+        possessions = df["possessions"].where(df["possessions"] > 0)
+    else:
+        possessions = pd.Series(np.nan, index=df.index)
+
     for stat in raw_stats:
         if stat in df.columns:
-            df[f"{stat}_per36"]    = df[stat] / df["minutes"] * 36
-            df[f"{stat}_per_poss"] = df[stat] / df["possessions"]
+            df[f"{stat}_per36"]    = df[stat] / minutes * 36
+            df[f"{stat}_per_poss"] = df[stat] / possessions
 
     # Engineering stats: expose raw value under both names — no minutes distortion
     for stat in eng_stats:
