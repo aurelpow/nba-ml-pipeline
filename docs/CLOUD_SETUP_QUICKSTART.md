@@ -2,6 +2,8 @@
 
 This guide will help you set up Cloud Run jobs for your NBA ML training pipeline.
 
+> **Dev/prod separation.** Some steps below predate it. Service accounts, model buckets, the dev dataset and IAM are now created by Terraform ([infra/README.md](../infra/README.md)). `SERVICE_ACCOUNT` was replaced by `PROD_SERVICE_ACCOUNT` / `DEV_SERVICE_ACCOUNT`, and the bucket/dataset variables are listed in [gcp_config.sh.example](../scripts/gcp_config.sh.example). Where this guide and `infra/README.md` disagree, follow `infra/README.md`.
+
 ## 📋 Step 1: Configure GCP Settings
 
 You have **two options** to configure your GCP settings:
