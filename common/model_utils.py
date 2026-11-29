@@ -14,6 +14,7 @@ import tempfile
 
 from sklearn.preprocessing import OneHotEncoder
 
+from common.config import DevWriteError, get_config
 from common.io_utils import _parse_gcs_uri
 
 logger = logging.getLogger(__name__)
@@ -269,7 +270,22 @@ def evaluate_model(model: LGBMRegressor,
 
     return metrics
 
-def save_model_artifact(model: Any, metrics: Dict[str, Any], 
+
+def _check_model_bucket(bucket_name: str) -> None:
+    """Refuse to write a dev model outside the dev model bucket.
+
+    Raises:
+        DevWriteError: If ENV=dev, MODEL_BUCKET is set and bucket_name differs.
+    """
+    config = get_config()
+    if config.is_dev and config.model_bucket and bucket_name != config.model_bucket:
+        raise DevWriteError(
+            f"ENV=dev: refusing to write a model to gs://{bucket_name}; "
+            f"dev models go to gs://{config.model_bucket} (MODEL_BUCKET)."
+        )
+
+
+def save_model_artifact(model: Any, metrics: Dict[str, Any],
                         feature_cols: List[str], 
                         target: str,
                         key_stats: Dict[str, str],
@@ -313,6 +329,7 @@ def save_model_artifact(model: Any, metrics: Dict[str, Any],
     if save_mode == "bq":
         # Save to GCS bucket
         bucket_name, blob_name = full_path.removeprefix("gs://").split("/", 1)
+        _check_model_bucket(bucket_name)
         with tempfile.NamedTemporaryFile(suffix=".pkl") as tmp:
             joblib.dump(artifact, tmp.name)
             storage.Client().bucket(bucket_name).blob(blob_name).upload_from_filename(tmp.name)
