@@ -41,15 +41,25 @@ REGION=${REGION:-us-central1}
 echo ""
 read -p "Enter your Cloud Storage bucket name (without gs://): " BUCKET_NAME
 
-# Get service account
+# Per-environment resources (created by infra/, Terraform)
 echo ""
-SERVICE_ACCOUNTS=$(gcloud iam service-accounts list --project="$PROJECT_ID" --format="value(email)" 2>/dev/null)
-if [ -n "$SERVICE_ACCOUNTS" ]; then
-    echo "📋 Available service accounts:"
-    echo "$SERVICE_ACCOUNTS" | nl
-    echo ""
-fi
-read -p "Enter your service account email: " SERVICE_ACCOUNT
+echo "🧱 Environment resources (Terraform: infra/envs/{dev,prod})"
+read -p "Prod models bucket [${PROJECT_ID}-models-prod]: " MODEL_BUCKET_PROD
+MODEL_BUCKET_PROD=${MODEL_BUCKET_PROD:-${PROJECT_ID}-models-prod}
+read -p "Dev models bucket [${PROJECT_ID}-models-dev]: " MODEL_BUCKET_DEV
+MODEL_BUCKET_DEV=${MODEL_BUCKET_DEV:-${PROJECT_ID}-models-dev}
+read -p "Prod model path [gs://${BUCKET_NAME}/models_trained/prod] (legacy until migrated): " PROD_MODEL_PATH
+PROD_MODEL_PATH=${PROD_MODEL_PATH:-gs://${BUCKET_NAME}/models_trained/prod}
+read -p "Source (raw) BigQuery dataset [nba_dataset]: " BQ_SOURCE_DATASET
+BQ_SOURCE_DATASET=${BQ_SOURCE_DATASET:-nba_dataset}
+read -p "Prod output BigQuery dataset [nba_dataset]: " BQ_OUTPUT_DATASET_PROD
+BQ_OUTPUT_DATASET_PROD=${BQ_OUTPUT_DATASET_PROD:-nba_dataset}
+read -p "Dev output BigQuery dataset [nba_dataset_dev]: " BQ_OUTPUT_DATASET_DEV
+BQ_OUTPUT_DATASET_DEV=${BQ_OUTPUT_DATASET_DEV:-nba_dataset_dev}
+read -p "Prod service account [nba-pipeline-prod@${PROJECT_ID}.iam.gserviceaccount.com]: " PROD_SERVICE_ACCOUNT
+PROD_SERVICE_ACCOUNT=${PROD_SERVICE_ACCOUNT:-nba-pipeline-prod@${PROJECT_ID}.iam.gserviceaccount.com}
+read -p "Dev service account [nba-pipeline-dev@${PROJECT_ID}.iam.gserviceaccount.com]: " DEV_SERVICE_ACCOUNT
+DEV_SERVICE_ACCOUNT=${DEV_SERVICE_ACCOUNT:-nba-pipeline-dev@${PROJECT_ID}.iam.gserviceaccount.com}
 
 # Get Artifact Registry details
 echo ""
@@ -92,8 +102,12 @@ echo "=================================================="
 echo ""
 echo "Project ID:        ${PROJECT_ID}"
 echo "Region:            ${REGION}"
-echo "Bucket:            ${BUCKET_NAME}"
-echo "Service Account:   ${SERVICE_ACCOUNT}"
+echo "Legacy Bucket:     ${BUCKET_NAME}"
+echo "Prod Models:       ${MODEL_BUCKET_PROD}"
+echo "Dev Models:        ${MODEL_BUCKET_DEV}"
+echo "Datasets:          source=${BQ_SOURCE_DATASET} prod=${BQ_OUTPUT_DATASET_PROD} dev=${BQ_OUTPUT_DATASET_DEV}"
+echo "Prod SA:           ${PROD_SERVICE_ACCOUNT}"
+echo "Dev SA:            ${DEV_SERVICE_ACCOUNT}"
 echo "Repository:        ${REPO_NAME}"
 echo "Image Name:        ${IMAGE_NAME}"
 echo ""
@@ -112,10 +126,8 @@ echo "  Dev Branch:      ${DEV_BRANCH}"
 echo "  Prod Branch:     ${PROD_BRANCH}"
 echo ""
 echo "Model Paths:"
-echo "  Prod Points:     gs://${BUCKET_NAME}/models_trained/prod/points_model.pkl"
-echo "  Prod Fantasy:    gs://${BUCKET_NAME}/models_trained/prod/fantasy_points_model.pkl"
-echo "  Dev Points:      gs://${BUCKET_NAME}/models_trained/develop/points_model.pkl"
-echo "  Dev Fantasy:     gs://${BUCKET_NAME}/models_trained/develop/fantasy_points_model.pkl"
+echo "  Prod:            ${PROD_MODEL_PATH}"
+echo "  Dev:             gs://${MODEL_BUCKET_DEV}/models_trained"
 echo ""
 read -p "Is this correct? (yes/no): " confirm
 
@@ -142,17 +154,29 @@ export PROJECT_ID="${PROJECT_ID}"
 export REGION="${REGION}"
 
 # 🪣 Cloud Storage Settings
+# Legacy bucket: holds the prod models until they are migrated to MODEL_BUCKET_PROD.
 export BUCKET_NAME="${BUCKET_NAME}"
 export MODELS_FOLDER="models_trained"
+export MODEL_BUCKET_PROD="${MODEL_BUCKET_PROD}"
+export MODEL_BUCKET_DEV="${MODEL_BUCKET_DEV}"
+export PROD_MODEL_PATH="${PROD_MODEL_PATH}"
+export DEV_MODEL_PATH="gs://\${MODEL_BUCKET_DEV}/\${MODELS_FOLDER}"
 
-# 🔐 Service Account
-export SERVICE_ACCOUNT="${SERVICE_ACCOUNT}"
+# 🗄️ BigQuery datasets (dev reads raw from the source dataset, never writes it)
+export BQ_SOURCE_DATASET="${BQ_SOURCE_DATASET}"
+export BQ_OUTPUT_DATASET_PROD="${BQ_OUTPUT_DATASET_PROD}"
+export BQ_OUTPUT_DATASET_DEV="${BQ_OUTPUT_DATASET_DEV}"
+
+# 🔐 Service Accounts (one per environment)
+export PROD_SERVICE_ACCOUNT="${PROD_SERVICE_ACCOUNT}"
+export DEV_SERVICE_ACCOUNT="${DEV_SERVICE_ACCOUNT}"
 
 # 🐳 Artifact Registry Settings
 export REPO_NAME="${REPO_NAME}"
 export IMAGE_NAME="${IMAGE_NAME}"
 
 # 🎯 Training Settings
+export SAVE_MODE="bq"
 export TARGETS="${TARGETS}"
 export TUNE_PARAMS="${TUNE_PARAMS}"
 
@@ -163,12 +187,12 @@ export DISCORD_WEBHOOK_URL_SECRET="${DISCORD_WEBHOOK_URL_SECRET}"
 
 # 📦 Model Paths (in Cloud Storage)
 # Production models (used by production jobs)
-export PROD_POINTS_MODEL="gs://\${BUCKET_NAME}/\${MODELS_FOLDER}/prod/points_model.pkl"
-export PROD_FANTASY_MODEL="gs://\${BUCKET_NAME}/\${MODELS_FOLDER}/prod/fantasy_points_model.pkl"
+export PROD_POINTS_MODEL="\${PROD_MODEL_PATH}/points_model.pkl"
+export PROD_FANTASY_MODEL="\${PROD_MODEL_PATH}/fantasy_points_model.pkl"
 
 # Development models (used by develop jobs for testing)
-export DEV_POINTS_MODEL="gs://\${BUCKET_NAME}/\${MODELS_FOLDER}/develop/points_model.pkl"
-export DEV_FANTASY_MODEL="gs://\${BUCKET_NAME}/\${MODELS_FOLDER}/develop/fantasy_points_model.pkl"
+export DEV_POINTS_MODEL="\${DEV_MODEL_PATH}/points_model.pkl"
+export DEV_FANTASY_MODEL="\${DEV_MODEL_PATH}/fantasy_points_model.pkl"
 
 # 🏷️  Image Tags
 export PROD_IMAGE_TAG="latest"
@@ -238,8 +262,11 @@ if [ "\$1" = "--show" ]; then
     echo "   • Production: \${PROD_IMAGE_URI}"
     echo "   • Development: \${DEV_IMAGE_URI}"
     echo ""
-    echo "🔐 Service Account:"
-    echo "   \${SERVICE_ACCOUNT}"
+    echo "🗄️  BigQuery: source=\${BQ_SOURCE_DATASET} prod=\${BQ_OUTPUT_DATASET_PROD} dev=\${BQ_OUTPUT_DATASET_DEV}"
+    echo ""
+    echo "🔐 Service Accounts:"
+    echo "   • Prod: \${PROD_SERVICE_ACCOUNT}"
+    echo "   • Dev: \${DEV_SERVICE_ACCOUNT}"
     echo ""
     echo "💻 Compute Resources:"
     echo "   • Memory: \${MEMORY}"
