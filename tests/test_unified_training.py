@@ -7,6 +7,7 @@ import pandas as pd
 import numpy as np
 from unittest.mock import patch
 from src.training.train import UnifiedModelTrainer
+from common.model_utils import load_model_artifact
 from common.io_utils import BoxscoreFileName, AdvancedBoxscoreFileName, PlayersFileName
 
 
@@ -116,6 +117,17 @@ class TestUnifiedTraining(unittest.TestCase):
         trainer, model_path = self._run_trainer("fantasy_points")
         self.assertTrue(os.path.exists(model_path))
         self.assertTrue(len(trainer.feature_cols) > 0)
+
+        # The fitted encoder is saved with the model, so inference encodes
+        # categoricals exactly like training
+        # save_model_artifact treats model_path as a directory
+        artifact = load_model_artifact(
+            os.path.join(model_path, "fantasy_points_model.pkl"),
+            "fantasy_points",
+            mode="local",
+        )
+        self.assertIsNotNone(artifact["encoder"])
+        self.assertIs(type(artifact["encoder"]), type(trainer.encoder))
 
     def test_invalid_target_raises_error(self):
         """Test that invalid target raises ValueError."""

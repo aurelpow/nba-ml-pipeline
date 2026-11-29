@@ -31,14 +31,12 @@ from common.constants import (
 from common.feature_engineering import (
     merge_data,
     preprocess_data,
-    create_historical_features,
-    normalize_features,
-    compute_rolling_stats,
+    add_game_id_columns,
+    build_inference_features,
     encode_categorical_features,
     get_feature_cols,
     get_volatility,
     get_final_df,
-    get_rest_days,
     count_games_played,
 )
 
@@ -206,9 +204,7 @@ class UnifiedPredictor(metaclass=SingletonMeta):
         specific_games_df["is_home"] = (
             specific_games_df["team_id"] == specific_games_df["homeTeam_teamId"]
         )
-        specific_games_df["season"] = (
-            specific_games_df["gameId"].astype(str).str[1:3].astype(int) + 2000
-        )
+        specific_games_df = add_game_id_columns(specific_games_df)
         specific_games_df["game_date"] = pd.to_datetime(specific_games_df["gameDate"])
 
         logger.info(
@@ -253,46 +249,45 @@ class UnifiedPredictor(metaclass=SingletonMeta):
             logger.info(f"Computing {self.target_variable}...")
             df_hist = self.target_computer_fn(df_hist)
 
-        # Create Historical Features
-        df_hist = create_historical_features(df_hist, target_col=self.target_variable)
-
-        # Calculate Rest Days
-        rest_days_df = get_rest_days(
-            players_df=data_map[PlayersFileName], boxscore_df=box, date=self.date
+        # Volatility comes from played history only
+        volatility_df = get_volatility(
+            df_historical=df_hist, target_variable=self.target_variable
         )
 
-        # Merge rest days into historical data
-        df_hist = df_hist.merge(rest_days_df, on=["personId"], how="left")
-
-        # Normalize and Compute Rolling Stats
-        df_hist = normalize_features(df_hist, self.key_stats)
-        df_hist = compute_rolling_stats(
-            df_hist, self.key_stats, windows=self.rolling_windows
-        )
-
-        # Prepare Future Data
+        # Tonight's player-games
         future_games = self.get_future_games_players(data_map)
+
+        # Build tonight's features with the training code path: one "tonight"
+        # row per player-game is appended to the history, so rolling stats
+        # include the most recent game and opponent / is_home / rest_days
+        # describe tonight's game.
+        features_df = build_inference_features(
+            history=df_hist,
+            future_games=future_games,
+            target_col=self.target_variable,
+            key_stats=self.key_stats,
+            rolling_windows=self.rolling_windows,
+        )
+
+        if features_df.empty:
+            logger.warning("No scheduled player has played a game yet: nothing to predict.")
+            return pd.DataFrame(), games_played_df
 
         # Get feature columns
         features_list = get_feature_cols(
             key_stats=self.key_stats, rolling_periods=self.rolling_windows
         )
 
-        # Encode Categoricals
+        # Encode Categoricals with the training encoder (legacy artifacts
+        # without one fit a new encoder; columns are realigned to the model)
         encoded_df, encoded_feature_names, _ = encode_categorical_features(
-            df=df_hist, categorical_cols=self.categorical_cols, encoder=encoder
-        )
-
-        # Get volatility
-        volatility_df = get_volatility(
-            df_historical=df_hist, target_variable=self.target_variable
+            df=features_df, categorical_cols=self.categorical_cols, encoder=encoder
         )
 
         # Get final predictions DataFrame
         final_df = get_final_df(
-            encoded_df=encoded_df,
+            features_df=encoded_df,
             volatility_df=volatility_df,
-            future_games=future_games,
             model=model,
             feature_names=features_list,
             encoded_feature_names=encoded_feature_names,

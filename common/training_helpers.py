@@ -7,8 +7,7 @@ from typing import Dict, List, Tuple, Any, Optional
 
 from common.io_utils import BoxscoreFileName, AdvancedBoxscoreFileName, PlayersFileName, MetricsFileName, load_data, save_database
 from common.feature_engineering import (
-    merge_data, preprocess_data, create_historical_features,
-    normalize_features, compute_rolling_stats, encode_categorical_features,
+    merge_data, preprocess_data, build_features, encode_categorical_features,
     get_feature_cols
 )
 from common.model_utils import (
@@ -79,11 +78,9 @@ def transform_data(
         logger.info(f"Computing {target_variable}...")
         df = target_computer_fn(df)
     
-    # 3. Feature Engineering
+    # 3. Feature Engineering (same code path as inference, see build_features)
     logger.info("Engineering features...")
-    df = create_historical_features(df, target_col=target_variable)
-    df = normalize_features(df, key_stats)
-    df = compute_rolling_stats(df, key_stats, windows=rolling_windows)
+    df = build_features(df, target_variable, key_stats, rolling_windows)
     
     # 4. Encode Categoricals
     logger.info("Encoding categorical features...")

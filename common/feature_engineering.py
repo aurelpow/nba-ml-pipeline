@@ -1,10 +1,12 @@
+import logging
 import pandas as pd
 import numpy as np
-import datetime
 from typing import List, Dict, Tuple, Any
 from numpy.typing import NDArray
 from sklearn.preprocessing import OneHotEncoder
 from common.utils import parse_minutes
+
+logger = logging.getLogger(__name__)
 
 
 def merge_data(
@@ -94,9 +96,8 @@ def preprocess_data(df: pd.DataFrame) -> pd.DataFrame:
     if "game_date" in df.columns:
         df["game_date"] = pd.to_datetime(df["game_date"])
 
-    # Add a season column based on the game_id
-    if "gameId" in df.columns:
-        df["season"] = df["gameId"].astype(str).str[1:3].astype(int) + 2000
+    # Add game-id derived columns (season)
+    df = add_game_id_columns(df)
 
     # Feature engineering
     if (
@@ -109,16 +110,57 @@ def preprocess_data(df: pd.DataFrame) -> pd.DataFrame:
             df["is_home"], df["visitor_team_id"], df["home_team_id"]
         )
 
-    # Calculate rest days
-    if "teamId" in df.columns and "game_date" in df.columns:
-        df = df.sort_values(["teamId", "game_date"])
-        df["rest_days"] = df.groupby("teamId")["game_date"].diff().dt.days
-        df["rest_days"] = df["rest_days"].fillna(
-            3
-        )  # Default to 3 days rest for first game
-        df["rest_days"] = df["rest_days"].clip(upper=7)  # Cap at 7 days
-
     return df
+
+
+def add_game_id_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Add the columns derived from gameId (currently `season`).
+
+    Shared by preprocess_data (history) and the inference "tonight" rows, so
+    both get the exact same value for the same gameId.
+
+    Args:
+        df (pd.DataFrame): DataFrame with a gameId column.
+
+    Returns:
+        pd.DataFrame: DataFrame with the derived columns added.
+    """
+    if "gameId" in df.columns:
+        df["season"] = df["gameId"].astype(str).str[1:3].astype(int) + 2000
+    return df
+
+
+def add_rest_days(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Add `rest_days`: days since the team's previous game (3 for a team's first
+    game, capped at 7).
+
+    Computed on distinct (teamId, game_date) pairs, so every player of a team
+    gets the same value for a game. Diffing player rows directly gave 0 to all
+    rows of a game except the first.
+
+    Args:
+        df (pd.DataFrame): DataFrame with teamId and game_date columns.
+
+    Returns:
+        pd.DataFrame: DataFrame with a rest_days column.
+    """
+    if "teamId" not in df.columns or "game_date" not in df.columns:
+        return df
+
+    games = (
+        df[["teamId", "game_date"]]
+        .drop_duplicates()
+        .sort_values(["teamId", "game_date"])
+    )
+    games["rest_days"] = (
+        games.groupby("teamId")["game_date"].diff().dt.days.fillna(3).clip(upper=7)
+    )
+
+    return df.drop(columns=["rest_days"], errors="ignore").merge(
+        games, on=["teamId", "game_date"], how="left"
+    )
 
 
 def create_historical_features(
@@ -366,45 +408,126 @@ def get_feature_cols(
     return feature_cols
 
 
-def get_rest_days(
-    players_df: pd.DataFrame, boxscore_df: pd.DataFrame, date: datetime.date
+def build_features(
+    df: pd.DataFrame,
+    target_col: str,
+    key_stats: Dict[str, str],
+    rolling_windows: List[int],
 ) -> pd.DataFrame:
     """
-    Calculate rest days for each players up to a given date.
+    Feature steps shared by training and inference, run after preprocess_data
+    and the target computation.
+
+    At inference the input also holds one "tonight" row per player-game (NaN
+    stats and target, see append_tonight_rows). Every feature here is computed
+    from earlier rows only (shift(1)), so a tonight row gets the last N games up
+    to and including the most recent one, tonight's opponent and tonight's rest.
+
     Args:
-        df (pd.DataFrame): input DataFrame
+        df (pd.DataFrame): Preprocessed DataFrame with the target column.
+        target_col (str): Target column for the opponent/position averages.
+        key_stats (Dict[str, str]): Stats to normalize and roll.
+        rolling_windows (List[int]): Rolling window sizes (in games).
+
     Returns:
-        pd.DataFrame: DataFrame with rest_days column added
+        pd.DataFrame: DataFrame with all model features added.
     """
+    df = add_rest_days(df)
+    df = create_historical_features(df, target_col=target_col)
+    df = normalize_features(df, key_stats)
+    df = compute_rolling_stats(df, key_stats, windows=rolling_windows)
+    return df
 
-    # Get unique players
-    players_unique: pd.DataFrame = players_df[
-        ["person_id", "team_id"]
-    ].drop_duplicates()  # type: ignore
 
-    # Get last game date for each player
-    last_games: pd.DataFrame = (
-        boxscore_df[pd.to_datetime(boxscore_df["game_date"]).dt.date < date]
-        .sort_values("game_date")
-        .groupby("personId")
-        .tail(1)[["personId", "game_date"]]
-        .rename(columns={"game_date": "last_game_date"})
+TONIGHT_FLAG: str = "is_tonight"
+
+
+def make_tonight_rows(
+    future_games: pd.DataFrame, history: pd.DataFrame
+) -> pd.DataFrame:
+    """
+    Turn the scheduled player-games into rows shaped like the history, with no
+    stats, so the shared feature code can build tonight's features.
+
+    Only players with at least one played game in the history get a row (a
+    player with no history cannot be predicted).
+
+    Args:
+        future_games (pd.DataFrame): Output of get_future_games_players.
+        history (pd.DataFrame): Preprocessed history (strictly before tonight).
+
+    Returns:
+        pd.DataFrame: One row per player-game, flagged with TONIGHT_FLAG.
+    """
+    rows = pd.DataFrame(
+        {
+            "personId": future_games["person_id"].values,
+            "teamId": future_games["team_id"].values,
+            "gameId": future_games["gameId"].values,
+            "gameDate": future_games["gameDate"].values,
+            "game_date": pd.to_datetime(future_games["gameDate"]).values,
+            "opponent": future_games["opponent"].values,
+            "is_home": future_games["is_home"].astype(bool).values,
+            "position_group": future_games["position_group"].values,
+            "player_slug": future_games["player_slug"].values,
+        }
     )
+    # Any non-BENCH value keeps the row in the opponent/position aggregation
+    rows["position"] = rows["position_group"]
+    rows = add_game_id_columns(rows)
 
-    # Merge to get last game date per player
-    rest_days_df: pd.DataFrame = players_unique.merge(
-        last_games, left_on="person_id", right_on="personId", how="left"
-    )
+    # Align id dtypes with the history so groupby/merge keys match
+    for col in ("personId", "teamId", "opponent"):
+        if col in history.columns:
+            try:
+                rows[col] = rows[col].astype(history[col].dtype)
+            except (ValueError, TypeError):
+                pass
 
-    # Calculate rest days
-    rest_days_df["rest_days"] = (
-        pd.to_datetime(date) - pd.to_datetime(rest_days_df["last_game_date"])
-    ).dt.days  # type: ignore
-    rest_days_df["rest_days"] = rest_days_df["rest_days"].fillna(
-        7
-    )  # Default to 7 days if no last game
+    rows = rows[rows["personId"].isin(history["personId"].unique())]
+    rows[TONIGHT_FLAG] = True
+    return rows.reset_index(drop=True)
 
-    return rest_days_df[["personId", "rest_days"]]  # type: ignore
+
+def build_inference_features(
+    history: pd.DataFrame,
+    future_games: pd.DataFrame,
+    target_col: str,
+    key_stats: Dict[str, str],
+    rolling_windows: List[int],
+) -> pd.DataFrame:
+    """
+    Build tonight's feature rows with the same code path as training.
+
+    Appends one tonight row per player-game to the history, runs build_features
+    and keeps only the tonight rows. A player listed for two games on the same
+    date (stale roster data) is handled in separate passes, so a tonight row
+    never sees another tonight row in its rolling window.
+
+    Args:
+        history (pd.DataFrame): Preprocessed history with the target column.
+        future_games (pd.DataFrame): Output of get_future_games_players.
+        target_col (str): Target column name.
+        key_stats (Dict[str, str]): Stats to normalize and roll.
+        rolling_windows (List[int]): Rolling window sizes (in games).
+
+    Returns:
+        pd.DataFrame: Feature rows for tonight (not yet encoded).
+    """
+    tonight = make_tonight_rows(future_games, history)
+    if tonight.empty:
+        return tonight
+
+    history = history.assign(**{TONIGHT_FLAG: False})
+    rank = tonight.groupby("personId").cumcount()
+
+    parts = []
+    for k in sorted(rank.unique()):
+        combined = pd.concat([history, tonight[rank == k]], ignore_index=True)
+        features = build_features(combined, target_col, key_stats, rolling_windows)
+        parts.append(features[features[TONIGHT_FLAG].astype(bool)])
+
+    return pd.concat(parts, ignore_index=True)
 
 
 def count_games_played(box: pd.DataFrame) -> pd.DataFrame:
@@ -454,9 +577,8 @@ def get_volatility(df_historical: pd.DataFrame, target_variable: str) -> pd.Data
 
 
 def get_final_df(
-    encoded_df: pd.DataFrame,
+    features_df: pd.DataFrame,
     volatility_df: pd.DataFrame,
-    future_games: pd.DataFrame,
     model: Any,
     feature_names: List[str],
     encoded_feature_names: List[str],
@@ -464,109 +586,68 @@ def get_final_df(
     measure_volatility: int,
 ) -> pd.DataFrame:
     """
-    Prepare final DataFrame for prediction.
+    Predict tonight's games and build the narrow-format predictions DataFrame.
+
     Args:
-        encoded_df (pd.DataFrame): DataFrame with encoded historical data
-        volatility_df (pd.DataFrame): DataFrame with volatility data
-        future_games (pd.DataFrame): DataFrame with future games data
-        model (Any): Trained model for prediction
-        feature_names (List[str]): List of feature names to select
-        encoded_feature_names (List[str]): List of encoded feature names to select
-        measure_prediction (int): Measure code for predictions (e.g., MEASURE_PREDICTED_POINTS)
-        measure_volatility (int): Measure code for volatility (e.g., MEASURE_POINTS_VOLATILITY)
+        features_df (pd.DataFrame): Encoded tonight rows from
+            build_inference_features (one row per player-game).
+        volatility_df (pd.DataFrame): DataFrame with personId, fantasy_volatility.
+        model (Any): Trained model for prediction.
+        feature_names (List[str]): Feature names (before encoding).
+        encoded_feature_names (List[str]): One-hot encoded feature names.
+        measure_prediction (int): Measure code for predictions.
+        measure_volatility (int): Measure code for volatility.
+
     Returns:
-        pd.DataFrame: Final DataFrame ready for prediction.
+        pd.DataFrame: Prediction and volatility rows (narrow format).
     """
-    # Get final feature names (including encoded)
     final_features: List[str] = feature_names + encoded_feature_names
 
-    # Get latest stats
-    latest_stats: pd.DataFrame = (
-        encoded_df.sort_values("game_date").groupby("personId").tail(1)
+    df = features_df.merge(volatility_df, on="personId", how="left")
+
+    # Same cleaning as at training time (split_train_test)
+    X_pred: pd.DataFrame = (
+        df.reindex(columns=final_features)
+        .replace([np.inf, -np.inf], np.nan)
+        .fillna(0)
     )
 
-    # Merge volatility into latest stats
-    latest_stats: pd.DataFrame = latest_stats.merge(
-        volatility_df, on="personId", how="left"
-    )
-    # Merge
-    cols_to_merge: list[str] = [c for c in final_features if c in latest_stats.columns]
-    cols_to_merge.append("personId")
-    cols_to_merge.append("fantasy_volatility")
-
-    # Also add rest_days if it exists in latest_stats (but not in final_features list)
-    if "rest_days" in latest_stats.columns and "rest_days" not in cols_to_merge:
-        cols_to_merge.append("rest_days")
-
-    # Select only relevant features
-    future_games_long: pd.DataFrame = future_games.merge(
-        latest_stats[cols_to_merge],
-        left_on="person_id",
-        right_on="personId",
-        how="inner",
-    )
-
-    # Predict - check for rest_days and add it if needed
-    available_features = [f for f in final_features if f in future_games_long.columns]
-
-    # If rest_days is in final_features but not in future_games_long, add it
-    if "rest_days" in final_features and "rest_days" not in future_games_long.columns:
-        # This shouldn't happen if we merged correctly above, but as a fallback
-        future_games_long["rest_days"] = 3  # default value
-
-    X_pred: pd.DataFrame = future_games_long[final_features].fillna(0)  # type: ignore
-    # DEBUG: Compare with model's expected features
+    # Align with the model's expected feature order
     if hasattr(model, "feature_name_"):
-        model_features = model.feature_name_
-        print(f"\n🔍 Feature comparison:")
-        print(f"   Model expects: {len(model_features)} features")
-        print(f"   We have: {len(X_pred.columns)} features")
-
-        # Find missing and extra features
+        model_features = list(model.feature_name_)
         missing = set(model_features) - set(X_pred.columns)
         extra = set(X_pred.columns) - set(model_features)
-
         if missing:
-            print(f"\n❌ MISSING features (in model but not in X_pred):")
-            for feat in sorted(missing):
-                print(f"   - {feat}")
-
+            logger.warning(
+                f"{len(missing)} model feature(s) missing at inference, filled with 0: "
+                f"{sorted(missing)}"
+            )
         if extra:
-            print(f"\n➕ EXTRA features (in X_pred but not in model):")
-            for feat in sorted(extra):
-                print(f"   - {feat}")
-
-        # Reorder X_pred to match model's expected feature order
+            logger.warning(
+                f"{len(extra)} inference feature(s) unknown to the model, dropped: "
+                f"{sorted(extra)}"
+            )
         X_pred = X_pred.reindex(columns=model_features, fill_value=0)
-        print(f"\n✅ Reordered X_pred to match model features")
 
     predictions: Any = model.predict(X_pred)
 
-    # Create base DataFrame
     base_df = pd.DataFrame(
         {
-            "gameId": future_games_long["gameId"].values,
-            "gameDate": future_games_long["gameDate"].values,
-            "teamId": future_games_long["team_id"].values,
-            "opponentId": future_games_long["opponent"].values,
-            "personId": future_games_long["personId"].values,
-            "player_slug": future_games_long["player_slug"].values,
+            "gameId": df["gameId"].values,
+            "gameDate": df["gameDate"].values,
+            "teamId": df["teamId"].values,
+            "opponentId": df["opponent"].values,
+            "personId": df["personId"].values,
+            "player_slug": df["player_slug"].values,
         }
     )
 
-    # Create predictions rows (narrow format)
     predictions_rows = base_df.copy()
     predictions_rows["Measure"] = measure_prediction
     predictions_rows["Predictions"] = np.round(predictions, 1)
 
-    # Create volatility rows (narrow format)
     volatility_rows = base_df.copy()
     volatility_rows["Measure"] = measure_volatility
-    volatility_rows["Predictions"] = np.round(
-        future_games_long["fantasy_volatility"], 1
-    )
+    volatility_rows["Predictions"] = np.round(df["fantasy_volatility"].values, 1)
 
-    # Combine both measures
-    predictions_df = pd.concat([predictions_rows, volatility_rows], ignore_index=True)
-
-    return predictions_df
+    return pd.concat([predictions_rows, volatility_rows], ignore_index=True)

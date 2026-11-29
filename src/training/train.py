@@ -139,7 +139,8 @@ class UnifiedModelTrainer:
             key_stats=self.key_stats,
             categorical_cols=self.categorical_cols,
             model_path=self.model_path,
-            save_mode=self.save_mode
+            save_mode=self.save_mode,
+            encoder=encoder
         )
 
     def run(self, tune_params: bool = True, n_iter: int = 20) -> None:
