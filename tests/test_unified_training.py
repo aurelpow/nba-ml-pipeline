@@ -7,7 +7,8 @@ import pandas as pd
 import numpy as np
 from unittest.mock import patch
 from src.training.train import UnifiedModelTrainer
-from common.model_utils import load_model_artifact
+from common.model_utils import load_model_artifact, train_model
+from common.training_helpers import train_and_evaluate
 from common.io_utils import BoxscoreFileName, AdvancedBoxscoreFileName, PlayersFileName
 
 
@@ -59,6 +60,43 @@ def _make_mock_data():
         }
     )
     return box, adv, players
+
+
+class TestRefit(unittest.TestCase):
+    """The served model is refit on train + test after evaluation."""
+
+    def test_refit(self):
+        rng = np.random.default_rng(0)
+        X = pd.DataFrame(rng.normal(size=(120, 3)), columns=["a", "b", "c"])
+        y = pd.Series(X["a"] * 3 + rng.normal(size=120))
+        X_train, X_test, y_train, y_test = X[:90], X[90:], y[:90], y[90:]
+        params = {"n_estimators": 10, "num_leaves": 4}
+
+        with patch(
+            "common.training_helpers.train_model", wraps=train_model
+        ) as mock_train:
+            model, metrics = train_and_evaluate(
+                X_train, y_train, X_test, y_test,
+                tune_params=False, default_params=params,
+            )
+
+        # First fit on train only (metrics), then on all 120 rows (served model)
+        fitted_sizes = [len(c.args[0]) for c in mock_train.call_args_list]
+        self.assertEqual(fitted_sizes, [90, 120])
+        self.assertEqual(metrics["test_samples"], 30)
+        self.assertEqual(metrics["train_samples"], 90)
+        self.assertTrue(metrics["refit_on_full_data"])
+        self.assertEqual(metrics["full_samples"], 120)
+
+        with patch(
+            "common.training_helpers.train_model", wraps=train_model
+        ) as mock_train:
+            _, metrics = train_and_evaluate(
+                X_train, y_train, X_test, y_test,
+                tune_params=False, default_params=params, refit_full=False,
+            )
+        self.assertEqual(mock_train.call_count, 1)
+        self.assertFalse(metrics["refit_on_full_data"])
 
 
 class TestUnifiedTraining(unittest.TestCase):

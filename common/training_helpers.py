@@ -143,11 +143,16 @@ def train_and_evaluate(
     y_test: pd.Series,
     tune_params: bool = True,
     n_iter: int = 20,
-    default_params: Optional[Dict[str, Any]] = None
+    default_params: Optional[Dict[str, Any]] = None,
+    refit_full: bool = True
 ) -> Tuple[Any, Dict[str, Any]]:
     """
     Train model with optional hyperparameter tuning.
-    
+
+    The train/test split is only used to compute the metrics. With
+    refit_full=True (default) the returned model is then refit on train + test
+    with the same params, so the served model has seen the most recent games.
+
     Args:
         X_train: Training features
         y_train: Training target
@@ -156,7 +161,8 @@ def train_and_evaluate(
         tune_params: Whether to perform hyperparameter tuning
         n_iter: Number of tuning iterations
         default_params: Default hyperparameters if not tuning
-        
+        refit_full: Refit the returned model on train + test after evaluation
+
     Returns:
         Tuple of (trained_model, metrics_dict)
     """
@@ -185,13 +191,23 @@ def train_and_evaluate(
             "No hyperparameters available: set tune_params=True or provide default_params."
         )
 
-    # Train final model
+    # Train on the train split and evaluate on the held-out dates
     model = train_model(X_train, y_train, best_params)
-    
-    # Evaluate
     metrics = evaluate_model(model, X_test, y_test, X_train, y_train)
     metrics['best_params'] = best_params
-    
+
+    # Refit the served model on all the data (train + test) with the same params
+    if refit_full and len(X_test) > 0:
+        X_full = pd.concat([X_train, X_test])
+        y_full = pd.concat([y_train, y_test])
+        logger.info(f"Refitting final model on train + test ({len(X_full)} samples)...")
+        model = train_model(X_full, y_full, best_params)
+        metrics['refit_on_full_data'] = True
+        metrics['full_samples'] = len(X_full)
+    else:
+        metrics['refit_on_full_data'] = False
+        metrics['full_samples'] = len(X_train)
+
     return model, metrics
 
 
