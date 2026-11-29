@@ -6,7 +6,7 @@ import tempfile
 import pandas as pd
 import numpy as np
 from unittest.mock import patch
-from src.training.train import UnifiedModelTrainer
+from src.training.train import UnifiedModelTrainer, DEFAULT_PARAMS
 from common.model_utils import load_model_artifact, train_model, fixed_time_split
 from common.constants import TEST_SPLIT_GAME_DATES
 from common.training_helpers import train_and_evaluate
@@ -199,6 +199,27 @@ class TestUnifiedTraining(unittest.TestCase):
         self.assertAlmostEqual(row["best_r2"], row["test_r2"])
         self.assertAlmostEqual(row["best_rmse"], row["test_rmse"])
         self.assertEqual(row["full_samples"], row["train_samples"] + row["test_samples"])
+
+    def test_quantile_alpha(self):
+        """Fantasy model predicts the median by default; alpha is configurable."""
+        self.assertEqual(DEFAULT_PARAMS["fantasy_points"]["objective"], "quantile")
+        self.assertEqual(DEFAULT_PARAMS["fantasy_points"]["alpha"], 0.5)
+
+        trainer, model_path = self._run_trainer("fantasy_points")
+        artifact = load_model_artifact(
+            os.path.join(model_path, "fantasy_points_model.pkl"),
+            "fantasy_points",
+            mode="local",
+        )
+        params = artifact["model"].get_params()
+        self.assertEqual((params["objective"], params["alpha"]), ("quantile", 0.5))
+        self.assertIsNotNone(artifact["metrics"]["test_pinball"])
+
+        floor = UnifiedModelTrainer("fantasy_points", "unused", quantile_alpha=0.25)
+        self.assertEqual(floor.default_params["alpha"], 0.25)
+        self.assertEqual(DEFAULT_PARAMS["fantasy_points"]["alpha"], 0.5)
+        with self.assertRaises(ValueError):
+            UnifiedModelTrainer("points", "unused", quantile_alpha=0.25)
 
     def test_invalid_target_raises_error(self):
         """Test that invalid target raises ValueError."""

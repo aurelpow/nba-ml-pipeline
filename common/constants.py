@@ -65,6 +65,11 @@ categorical_cols_fantasy: list[str] = ["is_home", "game_type", "position_group"]
 
 # target variable for fantasy ML models
 target_variable_fantasy: str = "fantasy_points"
+# Quantile predicted by the fantasy model (LightGBM quantile objective, pinball
+# loss). 0.5 = median: an unbiased central prediction. 0.75 built in an upward
+# bias of about +5 TTFL points. Floor / ceiling models can be trained with 0.25 /
+# 0.75 via UnifiedModelTrainer(quantile_alpha=...), saved to another model_path.
+FANTASY_QUANTILE_ALPHA: float = 0.5
 # Rolling windows for fantasy ML models
 rolling_windows_fantasy: list[int] = [3, 7, 15, 30]
 rolling_windows_points: list[int] = [5, 10, 20]

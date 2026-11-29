@@ -5,12 +5,12 @@ using a consistent read/transform/persist pattern with configurable parameters.
 """
 
 import logging
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 from common.constants import (
     key_stats_points, categorical_cols_points, target_variable_points,
     key_stats_fantasy, categorical_cols_fantasy, target_variable_fantasy,
-    rolling_windows_fantasy
+    rolling_windows_fantasy, FANTASY_QUANTILE_ALPHA
 )
 from common.training_helpers import (
     read_training_data,
@@ -38,7 +38,7 @@ DEFAULT_PARAMS = {
     },
     'fantasy_points': {
         'objective': 'quantile',
-        'alpha': 0.75,
+        'alpha': FANTASY_QUANTILE_ALPHA,  # median (see constants.py)
         'n_estimators': 800,        # fewer trees, quantile loss converges differently
         'learning_rate': 0.02,      # faster than 0.007 — quantile loss is noisy
         'max_depth': 7,             # shallower — less variance on non-smooth loss
@@ -59,7 +59,8 @@ class UnifiedModelTrainer:
         self,
         target: str,
         model_path: str,
-        save_mode: str = "local"
+        save_mode: str = "local",
+        quantile_alpha: Optional[float] = None
     ) -> None:
         """
         Initialize the unified trainer.
@@ -68,6 +69,9 @@ class UnifiedModelTrainer:
             target: Target variable ('points' or 'fantasy_points')
             model_path: Path to save trained model
             save_mode: Save mode ('local' or 'bq')
+            quantile_alpha: Quantile for targets trained with the quantile
+                objective (e.g. 0.25 / 0.5 / 0.75 for floor / median /
+                ceiling models). None keeps DEFAULT_PARAMS (0.5 for fantasy).
         """
         if target not in ['points', 'fantasy_points']:
             raise ValueError(f"Invalid target: {target}. Must be 'points' or 'fantasy_points'")
@@ -77,6 +81,15 @@ class UnifiedModelTrainer:
         self.feature_cols = []
         # Use the provided path as-is
         self.model_path = model_path
+
+        # Default hyperparameters, with the quantile overridden if requested
+        self.default_params = dict(DEFAULT_PARAMS[target])
+        if quantile_alpha is not None:
+            if self.default_params.get('objective') != 'quantile':
+                raise ValueError(f"quantile_alpha is only valid for quantile targets, not {target}")
+            if not 0 < quantile_alpha < 1:
+                raise ValueError(f"quantile_alpha must be in (0, 1), got {quantile_alpha}")
+            self.default_params['alpha'] = quantile_alpha
         
         # Configure target-specific settings
         if target == 'points':
@@ -175,7 +188,7 @@ class UnifiedModelTrainer:
                 y_test=y_test,
                 tune_params=tune_params,
                 n_iter=n_iter,
-                default_params=DEFAULT_PARAMS[self.target]
+                default_params=self.default_params
             )
             
             # 5. Update metrics with split info. The legacy best_r2 / best_rmse
