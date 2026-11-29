@@ -83,17 +83,30 @@ python main.py --process train \
 ### Fantasy Points
 ```python
 {
-    'n_estimators': 1500,
-    'learning_rate': 0.005,
-    'max_depth': -1,
-    'num_leaves': 63,
-    'subsample': 0.8,
+    'objective': 'quantile',
+    'alpha': 0.5,               # median, FANTASY_QUANTILE_ALPHA in common/constants.py
+    'n_estimators': 800,
+    'learning_rate': 0.02,
+    'max_depth': 7,
+    'num_leaves': 50,
+    'subsample': 0.7,
     'colsample_bytree': 0.6,
-    'reg_alpha': 0,
-    'reg_lambda': 0,
-    'min_child_samples': 50
+    'reg_alpha': 0.5,
+    'reg_lambda': 1.0,
+    'min_child_samples': 40,
 }
 ```
+
+With `tune_params=false`, the trainer reuses the tuned params stored in the previous
+artifact at the same model path and only falls back to these defaults when there is
+none (`objective` / `alpha` always come from the defaults). Run tuning weekly; see
+[fantasy_points_model.md](fantasy_points_model.md#reusing-tuned-hyperparameters-weekly-tuning).
+
+## Train/Test Split and Refit
+
+The last `TEST_SPLIT_GAME_DATES` (30) game dates are the test set, used only for the
+metrics. The served model is then refit on train + test with the same params
+(`refit_on_full_data`, `full_samples` in the metrics).
 
 ## Training Time Estimates
 
@@ -111,11 +124,11 @@ Training produces:
 
 Example output:
 ```
-✅ Best split: test_size=0.2 (R²=0.6510)
+Fixed split: last 30 game dates are the test set (from 2026-03-05)
 🎯 Tuning hyperparameters (20 iterations, 3-fold TimeSeriesCV)...
-✅ Best CV R²: 0.7461
 📊 Evaluating model performance...
   Test  → R²=0.6266, RMSE=9.1163, MAE=6.2671
   Train → R²=0.7461, RMSE=7.5748
+Refitting final model on train + test (61234 samples)...
 ✅ Model saved successfully
 ```

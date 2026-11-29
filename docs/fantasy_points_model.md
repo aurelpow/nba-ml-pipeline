@@ -15,12 +15,32 @@ $$
 ## 🧠 Model Architecture
 
 - **Algorithm**: LightGBM Regressor
-- **Objective**: Regression (RMSE)
-- **Features**:
-    - **Rolling Stats**: 5, 10, 20 game windows (Mean)
-    - **Per-Minute/Per-Possession**: Normalized stats to account for playing time and pace.
-    - **Historical Opponent Stats**: How well a player's position group performs against the specific opponent.
-    - **Context**: Home/Away, Rest Days (implicit in date), Opponent Strength.
+- **Objective**: quantile regression on the **median** (`objective='quantile'`, `alpha=0.5`), tuned and evaluated with the pinball loss. The quantile is `FANTASY_QUANTILE_ALPHA` in [common/constants.py](../common/constants.py).
+    - The model used `alpha=0.75` until v0.6.5. That was added to fix predictions that were too low, but the real cause was the DNP rows kept in training (see below). With DNPs removed, the 75th percentile built in an upward bias of about +5 TTFL points, worst for volatile players.
+    - Floor / ceiling models can be trained without code changes: `UnifiedModelTrainer("fantasy_points", model_path=..., quantile_alpha=0.25)` (or `0.75`), saved to a separate `model_path`. The daily pipeline only trains the median model.
+- **Features** (built by `build_features` in [common/feature_engineering.py](../common/feature_engineering.py)):
+    - **Rolling stats**: mean over the last 3, 7, 15 and 30 played games, raw and normalized per 36 minutes / per possession.
+    - **Opponent / position averages**: average TTFL of starters of the same position group (G / F / C) against tonight's opponent, over its last 10 and 20 games (across seasons) and over the current season (`_all`).
+    - **Context**: `is_home`, `rest_days` (days since the team's previous game, 3 for its first game, capped at 7), `games_into_season` (games the player played earlier this season), `position_group`, `game_type`.
+
+### Played games only (DNP handling)
+
+`preprocess_data` keeps only rows with `minutes > 0`. `parse_minutes` maps `""` (BigQuery), `NaN` (local CSV), `None` and `"0:00"` to `0.0`, so filtering on `notna()` kept every DNP. Before v0.7, about 17.5 % of the training rows were DNPs scored as 0 TTFL, which pulled the target and every rolling feature down. Training and inference both go through `preprocess_data`, so a DNP is never a 0-point game anywhere; `get_volatility` and `count_games_played` apply the same rule.
+
+### Short appearances
+
+Per-36 stats are only computed for appearances of at least `MIN_MINUTES_PER36` = 5 minutes (2 points in 1 minute would be 72 per 36), and per-possession stats only when `possessions > 0`. Other values are NaN, which the rolling means skip; whatever is left is filled with 0 in the model input.
+
+### `game_type` vs `season`
+
+Both come from the 10-digit `gameId` (`0022600187`), zero-padded first because local CSVs load it as the integer `22600187`:
+
+| Column | Digits | Values | Use |
+|---|---|---|---|
+| `game_type` | 3rd (`2` / `4` / `5`) | `regular`, `playoffs`, `playin` (else `other`) | categorical feature (one-hot) |
+| `season` | 4th-5th | `2000 + 26` = 2026 for 2026-27 | grouping only (season-specific averages, `games_into_season`) |
+
+`season` is deliberately not one-hot encoded: a new season would be an unseen category (all zeros). Until v0.6.5 the `season` feature was `gameId[1:3]`, which is actually the game type (2002 = regular season, 2004 = playoffs).
 
 ## 🛠️ Training Pipeline
 
@@ -28,50 +48,77 @@ The training pipeline uses the unified trainer in `src/training/train.py` (class
 
 **Steps:**
 1.  **Load Data**: Fetches Boxscores, Advanced Stats, and Player info.
-2.  **Preprocessing**: Merges data, handles missing values, parses minutes.
+2.  **Preprocessing**: Merges data, parses minutes, drops DNP rows, adds `game_type` / `season` / `is_home` / `opponent`.
 3.  **Target Calculation**: Computes the `fantasy_points` column using `src/targets/fantasy_points.py`.
-4.  **Feature Engineering**:
-    - Creates historical features (time-aware).
-    - Normalizes stats (per 36 min, per 100 poss).
-    - Computes rolling averages.
-    - Encodes categorical variables (Position, Team, etc.).
-5.  **Split**: Time-based train/test split (auto-selected for best performance).
-6.  **Tuning**: RandomizedSearchCV with TimeSeriesSplit (optional).
-7.  **Training**: Fits the final LightGBM model.
-8.  **Evaluation**: Computes RMSE, MAE, R².
-9.  **Saving**: Saves the model artifact (model + metadata) to disk or GCS.
+4.  **Feature Engineering**: `build_features` (shared with inference): rest days, games into season, opponent / position averages, per-36 / per-possession normalization, rolling means. Every feature only uses earlier games (`shift(1)`).
+5.  **Encoding**: One-hot encodes `is_home`, `game_type`, `position_group`. The fitted encoder is saved in the artifact and reused at inference.
+6.  **Split**: fixed time split, the last `TEST_SPLIT_GAME_DATES` = 30 game dates are the test set. The split is fixed so that daily runs are comparable; it used to be picked among 15 / 20 / 25 % by best test R², which made the metrics optimistic.
+7.  **Hyperparameters**: tuned with RandomizedSearchCV + TimeSeriesSplit when `--tune_params true`, otherwise reused from the previous artifact (see below).
+8.  **Evaluation**: trains on the train split and computes R², RMSE, MAE and pinball loss on the test split.
+9.  **Refit**: the served model is refit on **train + test** with the same params, so it has seen the most recent games (before v0.7 the newest 15-25 % of dates, including the whole current season, never reached the served model).
+10. **Saving**: saves the artifact (model, encoder, feature columns, `best_params`, metrics) to disk or GCS, and appends the metrics to `model_training_metrics_df`.
+
+### Training metrics
+
+`model_training_metrics_df` keeps the columns the dashboard reads, now filled from the fixed split: `best_test_size` (test share of the dates), `best_split_date` = `split_date`, `best_r2` / `best_rmse` (test R² / RMSE). New nullable columns: `refit_on_full_data`, `full_samples` (train + test rows the served model was fit on) and `params_source` (`tuned`, `previous_artifact` or `default`). `train_samples` / `test_samples` / `test_*` describe the evaluation fit, not the served model.
+
+### Reusing tuned hyperparameters (weekly tuning)
+
+Tuning (20 iterations × 3 folds) is too slow to run every day. The artifact stores the `best_params` the model was trained with. A run with `--tune_params false` reads the previous artifact at the same `model_path` and reuses its params (artifacts from before v0.7 have them under `metrics['best_params']`), or falls back to `DEFAULT_PARAMS` when there is none. `objective` and `alpha` always come from the current `DEFAULT_PARAMS`, so a change of quantile applies even when old tuned params are reused.
+
+Recommended schedule: run the training job with `TUNE_HYPERPARAMETERS=true` once a week (e.g. on Monday) and `false` on the other days. The job definitions and schedules are not changed by this; set the variable on a weekly execution or scheduler entry.
 
 **Usage:**
 ```bash
-# Fast training (no tuning)
-python main.py -p train -t fantasy_points -m "ml_dev/models/fantasy_points_model.pkl" -sm "local"
+# Fast training (reuses the previous artifact's params, or the defaults)
+python main.py -p train -t fantasy_points -m "ml_dev/models/" -sm "local"
 
 # With hyperparameter tuning
 python main.py -p train -t fantasy_points -m "ml_dev/models/" -sm "local" --tune_params true
 ```
+
+`-m` is a directory: the artifact is written to `<model_path>/fantasy_points_model.pkl`.
 
 ## 🔮 Inference Pipeline
 
 The inference pipeline uses the unified predictor in `src/predictors/unified_predictor.py` (class: `UnifiedPredictor`).
 
 **Steps:**
-1.  **Load Schedule**: Gets games for the target date.
-2.  **Load Model**: Loads the trained artifact from local or GCS.
-3.  **Feature Construction**: Recreates the exact features used in training for the target players.
-    - *Crucial*: Uses the same historical windows and normalization logic.
-4.  **Prediction**: Generates point estimates and volatility metrics.
-5.  **Output**: Saves predictions in narrow format (Measure + Predictions columns) to CSV or BigQuery.
+1.  **Load Model**: Loads the trained artifact (model + encoder) from local or GCS.
+2.  **History**: Box scores strictly before the prediction date, preprocessed like training (DNPs dropped), with the target computed. Volatility and games played come from this history.
+3.  **Schedule**: Tonight's games × roster players (players with `play_probability` below `PREDICTION_EXCLUDE_THRESHOLD` are excluded).
+4.  **Feature Construction** (`build_inference_features`): one "tonight" row per player-game (tonight's `gameId`, opponent, `is_home`, team, `position_group`, no stats) is appended to the history, then the **same** `build_features` as training runs and only the tonight rows are kept. Because every feature is computed from earlier rows (`shift(1)`), a tonight row gets:
+    - rolling means over the last N games **including the most recent one** (taking the last historical row instead would leave it out);
+    - the opponent / position averages for **tonight's opponent**, using values from before the prediction date only;
+    - `is_home`, `game_type` and `rest_days` of **tonight's game**.
+    Only players with at least one played game get a prediction.
+5.  **Encoding**: categorical features are encoded with the training encoder (legacy artifacts without one refit an encoder; columns are realigned to the model's feature names).
+6.  **Prediction**: Generates point estimates and volatility metrics.
+7.  **Output**: Saves predictions in narrow format (Measure + Predictions columns) to CSV or BigQuery.
     - Intelligent append logic prevents duplicates when re-running same dates
 
 **Usage:**
 ```bash
-python main.py -p get_predictions_fantasy_points -d "2025-04-13" -m "ml_dev/models/fantasy_points_model.pkl" -sm "local"
+python main.py -p get_predictions_fantasy_points -d "2025-04-13" -m "ml_dev/models/" -sm "local"
 ```
 
 **Output Format:**
 - `Measure`: 2 (fantasy predictions) or 4 (fantasy volatility)
 - `Predictions`: Numeric prediction value
 - Other columns: gameId, gameDate, teamId, opponentId, personId, player_slug
+
+Artifacts trained before v0.7 still load, but they were trained on different features (`season` instead of `game_type`, no `games_into_season`, DNP rows, alpha 0.75): retrain before predicting with the new code.
+
+## 🧪 Backtest
+
+`scripts/backtest_fantasy.py` replays the pipeline locally: it trains on data strictly before a start date, predicts every game day after it (features rebuilt each day from the data before that day), and scores the players who played against their actual TTFL (MAE, RMSE, bias = actual − predicted, share within ±10, per-night Spearman and top-10 overlap, by confidence tier). It never writes to BigQuery or GCS.
+
+```bash
+python scripts/backtest_fantasy.py export          # one-time read-only export to databases/
+python scripts/backtest_fantasy.py run --label new
+python scripts/backtest_fantasy.py run --label old --code-root /path/to/other/checkout
+python scripts/backtest_fantasy.py compare --labels old new
+```
 
 ## 📊 EDA & Analysis
 
