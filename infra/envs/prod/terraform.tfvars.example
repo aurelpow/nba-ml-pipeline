@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars (gitignored) to override the defaults in variables.tf.
+# Nothing here is secret; every value has a working default.
+
+# After copying the models (infra/README.md, "Model migration"):
+# prod_model_path = "gs://ml-nba-project-models-prod/models_trained"
+
+# New season (keep in sync with SEASON in gcp_config.sh):
+# season = "2027-28"
+
+# project_id        = "ml-nba-project"
+# region            = "us-central1"
+# model_bucket_name = "ml-nba-project-models-prod"

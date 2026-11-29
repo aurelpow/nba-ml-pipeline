@@ -39,7 +39,7 @@ DISCORD_WEBHOOK_URL_SECRET="${DISCORD_WEBHOOK_URL_SECRET:-discord-webhook-url}"
 
 # ENV=dev: reads boxscores from BQ_SOURCE_DATASET (prod) and the dev predictions
 # from BQ_OUTPUT_DATASET_DEV, writes the evaluation tables to BQ_OUTPUT_DATASET_DEV.
-# Must match infra/envs/dev (Terraform); keep the env vars in alphabetical order.
+# Must match infra/envs/dev (Terraform), or the next `terraform plan` shows a diff.
 : "${DEV_SERVICE_ACCOUNT:?Set DEV_SERVICE_ACCOUNT in gcp_config.sh (see gcp_config.sh.example)}"
 : "${MODEL_BUCKET_DEV:?Set MODEL_BUCKET_DEV in gcp_config.sh (see gcp_config.sh.example)}"
 : "${BQ_OUTPUT_DATASET_DEV:?Set BQ_OUTPUT_DATASET_DEV in gcp_config.sh (see gcp_config.sh.example)}"

@@ -8,9 +8,9 @@
 # (prod), writes predictions/metrics/evaluations to BQ_OUTPUT_DATASET_DEV and
 # models to MODEL_BUCKET_DEV, under its own service account.
 #
-# The env vars below must match infra/envs/dev (Terraform). Keep them in
-# alphabetical order: Terraform sorts them too, and a different order shows up
-# as a diff on every plan.
+# The env vars below must match infra/envs/dev (Terraform), or the next
+# `terraform plan` shows a diff. (Order does not matter: the provider compares
+# env vars sorted by name; they are listed alphabetically for readability.)
 #
 # Usage:
 #   ./scripts/create_cloud_run_job_develop.sh [tune_params]
