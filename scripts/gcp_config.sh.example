@@ -20,14 +20,32 @@ export PROJECT_ID="your-project-id"              # REPLACE: e.g., "ml-nba-projec
 export REGION="us-central1"                      # REPLACE: e.g., "us-central1", "europe-west1"
 
 # 🪣 Cloud Storage Settings
-# Your Cloud Storage bucket (create one if needed: gsutil mb gs://bucket-name)
+# Legacy bucket: still holds the PROD models (models_trained/prod) until they are
+# migrated to MODEL_BUCKET_PROD. It is also the Cloud Build staging bucket.
 export BUCKET_NAME="your-bucket-name"            # REPLACE: e.g., "ml-nba-project_cloudbuild"
-export MODELS_FOLDER="models_trained"            # KEEP THIS: folder inside bucket for models
+export MODELS_FOLDER="models_trained"            # KEEP THIS: folder for models (legacy bucket and new buckets)
 
-# 🔐 Service Account
-# Find your service account: gcloud iam service-accounts list
-export SERVICE_ACCOUNT="your-service-account@your-project-id.iam.gserviceaccount.com"
-# REPLACE: e.g., "nba-cloud-run-sa@ml-nba-project.iam.gserviceaccount.com"
+# One model bucket per environment (created by infra/, Terraform)
+export MODEL_BUCKET_PROD="your-project-id-models-prod"   # REPLACE: e.g., "ml-nba-project-models-prod"
+export MODEL_BUCKET_DEV="your-project-id-models-dev"     # REPLACE: e.g., "ml-nba-project-models-dev"
+
+# Model directories passed to the jobs as MODEL_PATH.
+# PROD stays on the legacy path until the models are copied (see infra/README.md),
+# then switch it to "gs://${MODEL_BUCKET_PROD}/${MODELS_FOLDER}".
+export PROD_MODEL_PATH="gs://${BUCKET_NAME}/${MODELS_FOLDER}/prod"
+export DEV_MODEL_PATH="gs://${MODEL_BUCKET_DEV}/${MODELS_FOLDER}"
+
+# 🗄️ BigQuery datasets
+# Raw tables (boxscores, players, schedule, ...) are read by both environments
+# from BQ_SOURCE_DATASET. Outputs (predictions, metrics, evaluations) go to the
+# environment's own dataset. Dev can never write to BQ_SOURCE_DATASET.
+export BQ_SOURCE_DATASET="nba_dataset"           # KEEP THIS
+export BQ_OUTPUT_DATASET_PROD="nba_dataset"      # KEEP THIS
+export BQ_OUTPUT_DATASET_DEV="nba_dataset_dev"   # KEEP THIS
+
+# 🔐 Service Accounts (one per environment, created by infra/, Terraform)
+export PROD_SERVICE_ACCOUNT="nba-pipeline-prod@your-project-id.iam.gserviceaccount.com"  # REPLACE: project id
+export DEV_SERVICE_ACCOUNT="nba-pipeline-dev@your-project-id.iam.gserviceaccount.com"    # REPLACE: project id
 
 # 🔑 Secret Manager - Proxy Credentials
 # Secret names in Google Secret Manager (not the actual values!)
@@ -42,11 +60,11 @@ export REPO_NAME="your-docker-repo"              # REPLACE: e.g., "nba-docker-re
 export IMAGE_NAME="nba_project"                  # KEEP THIS: Docker image name
 
 # 📦 Model Paths (in Cloud Storage)
-# ✅ These are auto-computed from BUCKET_NAME and MODELS_FOLDER - no changes needed
-export PROD_POINTS_MODEL="gs://${BUCKET_NAME}/${MODELS_FOLDER}/prod/points_model.pkl"
-export PROD_FANTASY_MODEL="gs://${BUCKET_NAME}/${MODELS_FOLDER}/prod/fantasy_points_model.pkl"
-export DEV_POINTS_MODEL="gs://${BUCKET_NAME}/${MODELS_FOLDER}/develop/points_model.pkl"
-export DEV_FANTASY_MODEL="gs://${BUCKET_NAME}/${MODELS_FOLDER}/develop/fantasy_points_model.pkl"
+# ✅ These are auto-computed from PROD_MODEL_PATH and DEV_MODEL_PATH - no changes needed
+export PROD_POINTS_MODEL="${PROD_MODEL_PATH}/points_model.pkl"
+export PROD_FANTASY_MODEL="${PROD_MODEL_PATH}/fantasy_points_model.pkl"
+export DEV_POINTS_MODEL="${DEV_MODEL_PATH}/points_model.pkl"
+export DEV_FANTASY_MODEL="${DEV_MODEL_PATH}/fantasy_points_model.pkl"
 
 # 🏷️  Image Tags
 # ✅ Usually keep these as-is
@@ -66,6 +84,7 @@ export SEASON="2026-27"                          # NBA season to train on
 export SEASON_TYPE="Regular Season"              # "Regular Season" or "Playoffs"
 
 # 🎯 Training Settings
+export SAVE_MODE="bq"                    # KEEP THIS: Cloud jobs read/write BigQuery + GCS
 export TARGETS="points fantasy_points"   # Targets to train (space separated)
 export TUNE_PARAMS="false"               # Enable hyperparameter tuning (true/false)
 
@@ -107,6 +126,13 @@ if [ "$1" = "--show" ]; then
     echo "🪣 Storage:"
     echo "   • Bucket: ${BUCKET_NAME}"
     echo "   • Models Folder: ${MODELS_FOLDER}"
+    echo "   • Prod models bucket: ${MODEL_BUCKET_PROD}"
+    echo "   • Dev models bucket: ${MODEL_BUCKET_DEV}"
+    echo ""
+    echo "🗄️  BigQuery:"
+    echo "   • Source (raw): ${BQ_SOURCE_DATASET}"
+    echo "   • Prod outputs: ${BQ_OUTPUT_DATASET_PROD}"
+    echo "   • Dev outputs: ${BQ_OUTPUT_DATASET_DEV}"
     echo ""
     echo "📦 Production Models:"
     echo "   • Points: ${PROD_POINTS_MODEL}"
@@ -120,8 +146,9 @@ if [ "$1" = "--show" ]; then
     echo "   • Production: ${PROD_IMAGE_URI}"
     echo "   • Development: ${DEV_IMAGE_URI}"
     echo ""
-    echo "🔐 Service Account:"
-    echo "   ${SERVICE_ACCOUNT}"
+    echo "🔐 Service Accounts:"
+    echo "   • Prod: ${PROD_SERVICE_ACCOUNT}"
+    echo "   • Dev: ${DEV_SERVICE_ACCOUNT}"
     echo ""
     echo "💻 Compute Resources:"
     echo "   • Memory: ${MEMORY}"

@@ -8,8 +8,9 @@
 #          result and deletes the job on success, so it can never be
 #          re-triggered or scheduled by accident.
 #
-# Not part of run_all.sh / Cloud Scheduler. BigQuery table and dataset are the
-# same for develop and prod, so one run is enough.
+# Not part of run_all.sh / Cloud Scheduler. nba_historic_ttfl_max is a RAW
+# table read by both environments from BQ_SOURCE_DATASET, so the job runs with
+# ENV=prod and the prod service account (dev cannot write raw tables).
 #
 # Prerequisite: the develop image must contain the get_historic_ttfl_max
 #               process (push `dev` and wait for the Jenkins develop build).
@@ -30,6 +31,9 @@ else
 fi
 
 : "${SEASON:?Please set SEASON (e.g. 2026-27) in gcp_config.sh or the environment}"
+: "${PROD_SERVICE_ACCOUNT:?Set PROD_SERVICE_ACCOUNT in gcp_config.sh (see gcp_config.sh.example)}"
+BQ_SOURCE_DATASET="${BQ_SOURCE_DATASET:-nba_dataset}"
+BQ_OUTPUT_DATASET_PROD="${BQ_OUTPUT_DATASET_PROD:-nba_dataset}"
 
 JOB_NAME="nba-historic-ttfl-max-once"
 KEEP_JOB="${KEEP_JOB:-false}"
@@ -55,20 +59,20 @@ echo "   * Job: ${JOB_NAME}"
 echo "   * Image: ${DEV_IMAGE_URI}"
 echo "   * Region: ${REGION}"
 echo "   * Seasons: all before ${SEASON}"
-echo "   * Table: ${PROJECT_ID}.nba_dataset.nba_historic_ttfl_max (overwritten)"
+echo "   * Table: ${PROJECT_ID}.${BQ_SOURCE_DATASET}.nba_historic_ttfl_max (overwritten)"
 echo ""
 
 JOB_FLAGS=(
     --image="${DEV_IMAGE_URI}"
     --region="${REGION}"
-    --service-account="${SERVICE_ACCOUNT}"
+    --service-account="${PROD_SERVICE_ACCOUNT}"
     --memory="${HISTORIC_MEMORY}"
     --cpu="${HISTORIC_CPU}"
     --task-timeout="${HISTORIC_TIMEOUT}"
     --max-retries=0   # the script is idempotent but each retry burns proxy bandwidth
     --command="${COMMAND}"
     --args="${ARGS}"
-    --set-env-vars="SAVE_MODE=bq"
+    --set-env-vars="BQ_OUTPUT_DATASET=${BQ_OUTPUT_DATASET_PROD},BQ_SOURCE_DATASET=${BQ_SOURCE_DATASET},ENV=prod,GCP_PROJECT_ID=${PROJECT_ID},SAVE_MODE=bq"
     --set-secrets="NBA_PROXY_USER=${NBA_PROXY_USER_SECRET}:latest,NBA_PROXY_PASS=${NBA_PROXY_PASS_SECRET}:latest"
     --quiet
 )
@@ -116,5 +120,5 @@ echo ""
 echo "Verify in BigQuery:"
 echo "   bq query --use_legacy_sql=false \\"
 echo "     \"SELECT season_type, COUNT(*) AS n_players, MAX(max_ttfl) AS best \\"
-echo "      FROM \\\`${PROJECT_ID}.nba_dataset.nba_historic_ttfl_max\\\` GROUP BY season_type\""
+echo "      FROM \\\`${PROJECT_ID}.${BQ_SOURCE_DATASET}.nba_historic_ttfl_max\\\` GROUP BY season_type\""
 echo ""
