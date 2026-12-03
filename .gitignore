@@ -215,6 +215,7 @@ CLAUDE.md
 # GCP service account keys (never commit credentials)
 ml-nba-project-*.json
 *-ci-key.json
+credentials.json
 
 # Terraform (infra/): local state, plans, tfvars and local overrides stay out of git.
 # .terraform.lock.hcl IS committed (pins provider checksums).

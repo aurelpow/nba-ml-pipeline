@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
+import requests
 
 from common.singleton_meta import SingletonMeta
 from src.evaluators.post_evaluation import PostGameEvaluator
@@ -406,6 +407,26 @@ class TestSendDiscordAlert(unittest.TestCase):
                 ev._send_discord_alert(_make_breaching_agg())
             except Exception:
                 self.fail("_send_discord_alert raised on HTTP error")
+
+    def test_failure_log_hides_token(self):
+        ev = _make_evaluator()
+        token = "SyntheticWebhookToken123"
+        ev._webhook_url = f"https://discord.com/api/webhooks/1/{token}"
+        # A real Response, so raise_for_status() builds the usual message with the URL.
+        resp = requests.Response()
+        resp.status_code, resp.reason, resp.url = 404, "Not Found", ev._webhook_url
+        cases = [
+            ({"return_value": resp}, "HTTP 404"),
+            ({"side_effect": requests.ConnectionError(
+                f"Max retries exceeded with url: /api/webhooks/1/{token}")}, "ConnectionError"),
+        ]
+        for post_kwargs, expected in cases:
+            with patch("src.evaluators.post_evaluation.requests.post", **post_kwargs), \
+                    self.assertLogs("src.evaluators.post_evaluation", level="ERROR") as logs:
+                ev._send_discord_alert(_make_breaching_agg())
+            output = "\n".join(logs.output)
+            self.assertNotIn(token, output)
+            self.assertIn(expected, output)
 
     def test_embed_contains_tier_and_mae(self):
         ev = _make_evaluator()
