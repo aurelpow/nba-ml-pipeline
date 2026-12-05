@@ -102,6 +102,15 @@ class TestUnifiedTraining(unittest.TestCase):
         self.assertTrue(os.path.exists(model_path))
         self.assertTrue(len(trainer.feature_cols) > 0)
 
+    def test_metrics_pinball_dtype(self):
+        """Null pinball metrics are sent as float, so BigQuery types them FLOAT."""
+        with patch("common.training_helpers.save_database") as mock_save:
+            self._run_trainer("points")
+        metrics_df = mock_save.call_args.kwargs["df"]
+        for col in ("test_pinball", "train_pinball"):
+            self.assertEqual(metrics_df[col].dtype, "float64")
+            self.assertTrue(metrics_df[col].isna().all())
+
     def test_fantasy_target_training(self):
         """Test training with fantasy_points target."""
         trainer, model_path = self._run_trainer("fantasy_points")

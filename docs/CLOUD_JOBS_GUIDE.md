@@ -12,11 +12,22 @@ Edit `scripts/gcp_config.sh` with your GCP details:
 # Required configurations
 export PROJECT_ID="your-project-id"              # Your GCP project ID
 export REGION="us-central1"                      # Your region
-export BUCKET_NAME="your-bucket-name"            # Cloud Storage bucket
-export SERVICE_ACCOUNT="your-sa@project.iam.gserviceaccount.com"
+export BUCKET_NAME="your-bucket-name"            # Legacy bucket (prod models until migrated)
 export REPO_NAME="your-artifact-repo"            # Artifact Registry repo
 export IMAGE_NAME="your-image-name"              # Docker image name
+
+# Per-environment resources (created by infra/, Terraform)
+export MODEL_BUCKET_PROD="your-project-id-models-prod"
+export MODEL_BUCKET_DEV="your-project-id-models-dev"
+export PROD_MODEL_PATH="gs://${BUCKET_NAME}/${MODELS_FOLDER}/prod"
+export BQ_SOURCE_DATASET="nba_dataset"           # raw tables, read by both envs
+export BQ_OUTPUT_DATASET_PROD="nba_dataset"
+export BQ_OUTPUT_DATASET_DEV="nba_dataset_dev"
+export PROD_SERVICE_ACCOUNT="nba-pipeline-prod@your-project-id.iam.gserviceaccount.com"
+export DEV_SERVICE_ACCOUNT="nba-pipeline-dev@your-project-id.iam.gserviceaccount.com"
 ```
+
+The create scripts stop with `Set DEV_SERVICE_ACCOUNT in gcp_config.sh` (or similar) if one of these is missing. In Jenkins, re-upload `gcp_config.sh` to the `gcp-config-sh` credential after changing it.
 
 ### 2. Verify Configuration
 
@@ -27,25 +38,35 @@ source scripts/gcp_config.sh --show
 
 ---
 
+## 🌍 Environments
+
+Dev and prod are isolated: separate service accounts, output datasets and model buckets. Dev reads the prod **raw** tables (read-only) and writes its **outputs** to its own dataset. Infra is in [infra/](../infra/README.md) (Terraform).
+
+| | `nba-training-develop` / `nba-post-evaluation-develop` | `nba-training-prod` |
+|---|---|---|
+| `ENV` | `dev` | `prod` |
+| Service account | `nba-pipeline-dev` | `nba-pipeline-prod` |
+| Raw tables from | `nba_dataset` (read-only) | `nba_dataset` |
+| Outputs to | `nba_dataset_dev` | `nba_dataset` |
+| Collectors (`get_nba_*`, injury report, availability) | skipped | run |
+
+Output tables (`nba_predictions_df`, `model_training_metrics_df`, `nba_model_evaluation`, `nba_model_evaluation_detail`) have an `environment` column.
+
 ## 🏗️ Model Storage Structure
 
-Your Cloud Storage bucket organizes models by environment and target:
+One versioned bucket per environment (30 previous versions kept per model):
 
 ```
-gs://your-bucket/models_trained/
-├── prod/
-│   ├── points_model.pkl              # Production points model
-│   └── fantasy_points_model.pkl      # Production fantasy model
-└── develop/
-    ├── points_model.pkl              # Development points model
-    └── fantasy_points_model.pkl      # Development fantasy model
+gs://<MODEL_BUCKET_DEV>/models_trained/
+├── points_model.pkl
+└── fantasy_points_model.pkl
+
+gs://<MODEL_BUCKET_PROD>/models_trained/       # after the migration
+├── points_model.pkl
+└── fantasy_points_model.pkl
 ```
 
-**Key Benefits:**
-- ✅ Separate dev and prod models
-- ✅ No risk of overwriting production models during testing
-- ✅ Clear model versioning per environment
-- ✅ Easy rollback if needed
+Until the models are migrated, prod still uses the legacy path `gs://<BUCKET_NAME>/models_trained/prod/` (`PROD_MODEL_PATH`). The copy commands are in [infra/README.md](../infra/README.md#model-migration-prod). Dev can only write models to `MODEL_BUCKET` (code guard + IAM).
 
 ---
 
@@ -145,16 +166,21 @@ All jobs use settings from `gcp_config.sh`:
 ### Environment Variables Passed to Jobs
 
 ```bash
-PROCESS=train                    # Always "train"
-TARGET=points|fantasy_points     # What to predict
-MODEL_PATH=gs://...              # Where to save model
-SAVE_MODE=bq                     # Always BigQuery mode
-TUNE_PARAMS=true|false           # Enable hyperparameter tuning
-SEASON=2025-26                   # NBA season
-SEASON_TYPE=Regular Season       # Season type
-
-
+BQ_OUTPUT_DATASET=nba_dataset_dev   # Outputs (dev: nba_dataset_dev, prod: nba_dataset)
+BQ_SOURCE_DATASET=nba_dataset       # Raw tables (both envs)
+ENV=dev|prod                        # Environment (common/config.py)
+GCP_PROJECT_ID=ml-nba-project       # Project of the datasets
+MODEL_BUCKET=<env model bucket>     # Dev models can only be written here
+MODEL_PATH=gs://...                 # Model directory (training job only)
+SAVE_MODE=bq                        # Always BigQuery mode
+SEASON=2026-27                      # NBA season
+SEASON_TYPE=Regular Season          # Season type
+TARGETS=points fantasy_points       # What to train
+TUNE_PARAMS=true|false              # Note: run_all.sh reads TUNE_HYPERPARAMETERS
+# Secrets: DISCORD_WEBHOOK_URL, NBA_PROXY_PASS, NBA_PROXY_USER
 ```
+
+These are set by Terraform (`infra/envs/*`) **and** re-applied by `scripts/create_*.sh` on every Jenkins deploy. Keep both in sync, or the next `terraform plan` shows a diff. `python main.py -p show_config -sm bq` (first step of `run_all.sh`) logs the resolved table ids.
 
 ---
 
@@ -174,7 +200,7 @@ SEASON_TYPE=Regular Season       # Season type
 
 3. **Verify model in Cloud Storage**
    ```bash
-   gsutil ls gs://your-bucket/models_trained/develop/
+   gsutil ls gs://${MODEL_BUCKET_DEV}/models_trained/
    ```
 
 4. **Test points model**
@@ -232,38 +258,22 @@ gcloud run jobs executions logs $(
 
 ```bash
 # List develop models
-gsutil ls -lh gs://your-bucket/models_trained/develop/
+gsutil ls -lh gs://${MODEL_BUCKET_DEV}/models_trained/
 
-# List production models
-gsutil ls -lh gs://your-bucket/models_trained/prod/
+# List production models (legacy path until migrated, see PROD_MODEL_PATH)
+gsutil ls -lh ${PROD_MODEL_PATH}/
 
-# Download model for inspection
-gsutil cp gs://your-bucket/models_trained/develop/fantasy_points_model.pkl .
+# Download model for inspection (add -a to list previous versions)
+gsutil cp gs://${MODEL_BUCKET_DEV}/models_trained/fantasy_points_model.pkl .
 ```
 
 ---
 
 ## 🗓️ Scheduling Jobs
 
-### Create Cloud Scheduler for Production
+### Production schedule
 
-```bash
-# Schedule fantasy points training daily at 2 AM
-gcloud scheduler jobs create http nba-fantasy-daily \
-  --location=us-central1 \
-  --schedule="0 2 * * *" \
-  --uri="https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/YOUR_PROJECT_ID/jobs/nba-training-fantasy_points-prod:run" \
-  --http-method=POST \
-  --oauth-service-account-email=nba-cloud-run-sa@YOUR_PROJECT_ID.iam.gserviceaccount.com
-
-# Schedule points training weekly on Monday at 3 AM
-gcloud scheduler jobs create http nba-points-weekly \
-  --location=us-central1 \
-  --schedule="0 3 * * 1" \
-  --uri="https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/YOUR_PROJECT_ID/jobs/nba-training-points-prod:run" \
-  --http-method=POST \
-  --oauth-service-account-email=nba-cloud-run-sa@YOUR_PROJECT_ID.iam.gserviceaccount.com
-```
+The only schedule is `nba-ml-daily` (`0 9 * * *`, Europe/Madrid), which triggers `nba-training-prod` (the full `run_all.sh`). It is managed by Terraform in [infra/envs/prod](../infra/envs/prod/main.tf) (`schedules`). Change it there, not with `gcloud scheduler`. Dev jobs have no schedule.
 
 ---
 
@@ -276,15 +286,19 @@ export PROJECT_ID="ml-nba-project"
 export REGION="us-central1"
 export BUCKET_NAME="ml-nba-project_cloudbuild"
 export MODELS_FOLDER="models_trained"
-export SERVICE_ACCOUNT="nba-cloud-run-sa@ml-nba-project.iam.gserviceaccount.com"
 export REPO_NAME="nba-docker-repo"
 export IMAGE_NAME="nba_project"
+export SAVE_MODE="bq"
 
-# Automatically computed paths
-export PROD_POINTS_MODEL="gs://ml-nba-project_cloudbuild/models_trained/prod/points_model.pkl"
-export PROD_FANTASY_MODEL="gs://ml-nba-project_cloudbuild/models_trained/prod/fantasy_points_model.pkl"
-export DEV_POINTS_MODEL="gs://ml-nba-project_cloudbuild/models_trained/develop/points_model.pkl"
-export DEV_FANTASY_MODEL="gs://ml-nba-project_cloudbuild/models_trained/develop/fantasy_points_model.pkl"
+export MODEL_BUCKET_PROD="ml-nba-project-models-prod"
+export MODEL_BUCKET_DEV="ml-nba-project-models-dev"
+export PROD_MODEL_PATH="gs://${BUCKET_NAME}/${MODELS_FOLDER}/prod"   # legacy until migrated
+export DEV_MODEL_PATH="gs://${MODEL_BUCKET_DEV}/${MODELS_FOLDER}"
+export BQ_SOURCE_DATASET="nba_dataset"
+export BQ_OUTPUT_DATASET_PROD="nba_dataset"
+export BQ_OUTPUT_DATASET_DEV="nba_dataset_dev"
+export PROD_SERVICE_ACCOUNT="nba-pipeline-prod@ml-nba-project.iam.gserviceaccount.com"
+export DEV_SERVICE_ACCOUNT="nba-pipeline-dev@ml-nba-project.iam.gserviceaccount.com"
 ```
 
 ---
@@ -304,8 +318,10 @@ gcloud artifacts docker images list \
 # Verify service account permissions
 gcloud projects get-iam-policy ${PROJECT_ID} \
   --flatten="bindings[].members" \
-  --filter="bindings.members:serviceAccount:${SERVICE_ACCOUNT}"
+  --filter="bindings.members:serviceAccount:${DEV_SERVICE_ACCOUNT}"
 ```
+
+`ENV=dev: refusing to write …` (`DevWriteError`) means a dev run tried to write to the source dataset or outside `MODEL_BUCKET`, or to upload a model with `MODEL_BUCKET` unset. Check `BQ_OUTPUT_DATASET` / `MODEL_BUCKET` / `MODEL_PATH` on the job; `show_config` prints the routing.
 
 ### Job Execution Fails
 
@@ -324,10 +340,10 @@ gcloud run jobs describe JOB_NAME \
 
 ```bash
 # Verify bucket exists and is accessible
-gsutil ls gs://${BUCKET_NAME}/
+gsutil ls gs://${MODEL_BUCKET_DEV}/
 
 # Check service account has storage permissions
-gsutil iam get gs://${BUCKET_NAME}/
+gsutil iam get gs://${MODEL_BUCKET_DEV}/
 ```
 
 ---
@@ -342,7 +358,7 @@ gsutil iam get gs://${BUCKET_NAME}/
 | Run dev job | `./scripts/run_cloud_job_develop.sh <target>` |
 | Create prod job | `./scripts/create_cloud_run_job_production.sh <target> <tune>` |
 | Run prod job | `./scripts/run_cloud_job_production.sh <target>` |
-| List models | `gsutil ls gs://BUCKET/models_trained/{prod,develop}/` |
+| List models | `gsutil ls gs://${MODEL_BUCKET_DEV}/models_trained/` / `gsutil ls ${PROD_MODEL_PATH}/` |
 | View logs | Check script output or Cloud Console |
 
 ---

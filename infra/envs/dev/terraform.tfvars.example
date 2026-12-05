@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (gitignored) to override the defaults in variables.tf.
+# Nothing here is secret; every value has a working default.
+
+# tune_params = "true"
+# season      = "2027-28"   # keep in sync with SEASON in gcp_config.sh
+
+# project_id        = "ml-nba-project"
+# region            = "us-central1"
+# output_dataset_id = "nba_dataset_dev"
+# model_bucket_name = "ml-nba-project-models-dev"

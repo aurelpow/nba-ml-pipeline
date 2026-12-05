@@ -1,6 +1,14 @@
 # cloudbuild.yaml
+# Manual alternative to scripts/deploy_*.sh (which use `gcloud builds submit --tag`).
+# The image path uses the build's own project, so nothing is hard-coded:
+#   gcloud builds submit --config cloudbuild.yaml --substitutions=SHORT_SHA=$(git rev-parse --short HEAD)
 substitutions:
-  _IMAGE: 'us-central1-docker.pkg.dev/ml-nba-project/nba-docker-repo/nba_project'
+  _REGION: 'us-central1'
+  _REPO: 'nba-docker-repo'
+  _IMAGE: '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/nba_project'
+
+options:
+  dynamicSubstitutions: true
 
 steps:
   - name: 'gcr.io/cloud-builders/docker'

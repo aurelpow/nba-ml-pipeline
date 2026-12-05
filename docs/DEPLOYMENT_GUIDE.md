@@ -9,15 +9,38 @@ This guide explains how to deploy your Docker image to Google Cloud Artifact Reg
 
 ## 🔧 Environment Setup
 
-### Development Environment
-- **Branch**: `feature/fantsay-points-prediction`
-- **Image Tag**: `develop`
-- **Purpose**: Testing new features and changes
+Jenkins deploys `master` to **production** and `dev`, `hotfix-*` and `feature/*` to **develop** (see [JENKINS_SETUP.md](JENKINS_SETUP.md)). The two environments are isolated in BigQuery, GCS and IAM. The infrastructure is managed with Terraform in [infra/](../infra/README.md).
 
-### Production Environment
-- **Branch**: `main`
-- **Image Tag**: `latest`
-- **Purpose**: Live production workloads
+| | Development | Production |
+|---|---|---|
+| Branches | `dev`, `hotfix-*`, `feature/*` | `master` |
+| Image tag | `develop` | `latest` |
+| Cloud Run jobs | `nba-training-develop`, `nba-post-evaluation-develop` | `nba-training-prod` (daily scheduler `nba-ml-daily`) |
+| `ENV` | `dev` | `prod` |
+| Service account | `nba-pipeline-dev` | `nba-pipeline-prod` |
+| Raw tables read from | `nba_dataset` (read-only) | `nba_dataset` |
+| Outputs written to | `nba_dataset_dev` | `nba_dataset` |
+| Models | `gs://<MODEL_BUCKET_DEV>/models_trained` | `PROD_MODEL_PATH` (legacy `gs://<BUCKET_NAME>/models_trained/prod` until migrated) |
+
+### How the code picks its environment
+
+[common/config.py](../common/config.py) reads these variables. Their defaults are prod-safe, so a run that sets nothing behaves like production:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ENV` | `prod` | `prod` or `dev`; anything else fails at startup |
+| `GCP_PROJECT_ID` | `ml-nba-project` | Project of the datasets |
+| `BQ_SOURCE_DATASET` | `nba_dataset` | Raw tables (boxscores, players, schedule, injuries, availability, …) |
+| `BQ_OUTPUT_DATASET` | `nba_dataset` | Predictions, training metrics, model evaluation (+ detail) |
+| `MODEL_BUCKET` | — | This environment's model bucket; in dev, models can only be written there |
+| `ALLOW_DEV_RAW_WRITES` | `false` | In dev, let the collectors run and write raw tables to `BQ_OUTPUT_DATASET` |
+
+In `ENV=dev`:
+- Raw tables are read from `BQ_SOURCE_DATASET`, while outputs are read and written in `BQ_OUTPUT_DATASET`.
+- Any write that would land in `BQ_SOURCE_DATASET` raises `DevWriteError`, and so does `ENV=dev` with the default output dataset.
+- The data collectors and `compute_availability` are skipped (`⏭️ Skipping …`), so `run_all.sh` works unchanged.
+
+Every row written to an output table gets `environment = 'prod' | 'dev'`. `python main.py -p show_config -sm bq` prints where every table is read from and written to; `run_all.sh` runs it first.
 
 ---
 
@@ -26,7 +49,7 @@ This guide explains how to deploy your Docker image to Google Cloud Artifact Reg
 1. **Google Cloud SDK** installed and authenticated
    ```bash
    gcloud auth login
-   gcloud config set project ml-nba-project
+   gcloud config set project "${PROJECT_ID}"
    ```
 
 2. **Git repository** configured
@@ -242,6 +265,9 @@ gcloud builds submit --tag "${IMAGE_URI}:latest" --project "${PROJECT_ID}"
 ---
 
 ## 📚 Related Documentation
+
+- [infra/README.md](../infra/README.md): Terraform, resource ownership, rollout and model migration
+- [CLOUD_JOBS_GUIDE.md](CLOUD_JOBS_GUIDE.md): Cloud Run jobs and their env vars
 
 - [Google Cloud Artifact Registry](https://cloud.google.com/artifact-registry/docs)
 - [Google Cloud Build](https://cloud.google.com/build/docs)

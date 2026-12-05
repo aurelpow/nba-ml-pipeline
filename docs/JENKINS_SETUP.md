@@ -9,7 +9,7 @@ The root [Jenkinsfile](../Jenkinsfile) runs these stages:
 | Stage | What it does |
 |---|---|
 | Initialize & Auth | Copies the `gcp-config-sh` credential to `scripts/gcp_config.sh`, then logs in to GCP with the `gcp-service-account-key` credential |
-| Setup Python | Creates a venv and installs `requirements.txt` |
+| Setup Python | Bootstraps uv, then runs `uv sync --locked` to install from `uv.lock` (fails if the lockfile is out of date) |
 | Quality Check | `flake8` (non-blocking) |
 | Unit Tests | `pytest tests/` |
 | Deploy & Create Job | `scripts/deploy_<env>.sh` (Cloud Build to Artifact Registry), then `scripts/create_cloud_run_job_<env>.sh` |
@@ -121,7 +121,7 @@ If a stage fails with `PERMISSION_DENIED`, the error names the missing permissio
 |---|---|---|
 | Secret file | `gcp-service-account-key` | `jenkins-ci-key.json` from step 2 |
 | Secret file | `gcp-config-sh` | your local `scripts/gcp_config.sh` (gitignored, copy from `gcp_config.sh.example` if needed) |
-| Username with password | `github-token` | GitHub username and a PAT with `repo` scope. Only needed if the repo is private |
+| Username with password | `github-token` | GitHub username, and as password a fine-grained token for this repository only with **Commit statuses: Read and write** and **Contents: Read-only**. Jenkins scans the repo and posts build statuses with it. When it expires, scans fail and the checks stop |
 
 Re-upload `gcp-config-sh` every time you change `gcp_config.sh` (for example when bumping `SEASON`). Jenkins uses its stored copy, not the file on your disk.
 
@@ -130,13 +130,20 @@ Re-upload `gcp-config-sh` every time you change `gcp_config.sh` (for example whe
 Use a **Multibranch Pipeline**. A plain Pipeline job also works, but it will not map branches to environments as cleanly.
 
 1. **New Item**, name `NBA-ML-Pipeline`, type **Multibranch Pipeline**, OK.
-2. **Branch Sources -> Add source -> Git**
-   - Project Repository: `https://github.com/aurelpow/nba-ml-pipeline.git`
-   - Credentials: `github-token` (leave empty for a public repo)
-3. **Behaviours:** keep **Discover branches**, then add **Filter by name (with regular expression)** with `(dev|master|feature/.*)`. `feature/*` branches are treated as `dev` (develop environment).
+2. **Branch Sources -> Add source -> GitHub** (from the GitHub Branch Source plugin, part of the suggested plugins). A plain **Git** source also builds, but it cannot post statuses to GitHub.
+   - Credentials: `github-token`
+   - Repository HTTPS URL: `https://github.com/aurelpow/nba-ml-pipeline.git`
+3. **Behaviours:**
+   - **Discover branches**, Strategy **All branches**. The default, *Exclude branches that are also filed as PRs*, drops `dev` while it has an open PR, and Jenkins then deletes the `dev` job.
+   - Delete **Discover pull requests from origin** and **Discover pull requests from forks**. Branch builds already cover PRs, and a fork PR would run its code on your Jenkins, next to the GCP credentials.
+   - Add **Filter by name (with regular expression)** with `(dev|master|feature/.*|hotfix-.*)`. `feature/*` and `hotfix-*` branches deploy to the develop environment.
 4. **Build Configuration:** Mode `by Jenkinsfile`, Script Path `Jenkinsfile`.
-5. **Scan Multibranch Pipeline Triggers:** tick *Periodically if not otherwise run*, interval 5 minutes.
+5. **Scan Multibranch Pipeline Triggers:** tick *Periodically if not otherwise run*, interval 5 minutes. GitHub cannot reach `localhost`, so there is no webhook: a push is built at the next scan.
 6. **Save.** Jenkins scans the repository and creates one job per matching branch.
+
+Each build posts a `continuous-integration/jenkins/branch` status on its commit (pending, then success or failure). It shows as a check on GitHub commits and PRs and links to the build at the Jenkins URL (Manage Jenkins -> System), `http://localhost:8080/`, so the link only opens on the machine running Jenkins.
+
+> **Changing the source of an existing job** (for example Git to GitHub) makes Jenkins treat every branch as changed and rebuild it, `master` included, which redeploys production. Before saving, set **Property strategy** to *Named branches get different properties*, with an exception for `master` that adds **Suppress automatic SCM triggering**. Remove it once you want `master` built again: the next scan then builds it.
 
 ## 5. Run it
 
@@ -154,6 +161,8 @@ After the first successful build, every push to `dev` or `master` is built autom
 | `Could not find credentials entry with ID ...` | A credential ID is misspelled or missing. Compare with step 3 |
 | `PERMISSION_DENIED` in a deploy stage | Add the role named in the error to `jenkins-ci` (step 2) |
 | `iam.serviceaccounts.actAs` denied | Missing `roles/iam.serviceAccountUser` on the runtime account (step 2, point 4) |
+| No Jenkins check on GitHub commits | The branch source must be **GitHub**, not Git (step 4), with the `github-token` credential. A token without *Commit statuses: Read and write* logs `Could not update commit status` in the build |
+| Merged to `master` but nothing built | Check the job's **Property strategy** for *Suppress automatic SCM triggering* on `master` (see the note in step 4) |
 | Unit Tests fail only in Jenkins | Jenkins runs on a clean checkout. Tests must not depend on local `databases/*.csv` |
 | Job deployed but no predictions | Check `SEASON` in `gcp_config.sh` and the deployed job's env vars. A stale season makes the games gate report "no games" |
 | Docker permission denied | The Jenkins container needs `/var/run/docker.sock` mounted (already set in [docker-compose.yml](../jenkins/docker-compose.yml)) |
