@@ -3,6 +3,19 @@
 __pycache__/
 *.py[cod]
 .venv/
+.uv-bootstrap/
+.uv-cache/
+.pip-cache/
 .vscode/
 .git/
 databases/
+
+# Secrets and local config: never send them to a build or bake them into an
+# image. Cloud Build already skips them through .gitignore; a local
+# `docker build` reads only this file (scripts/ is copied into the image).
+scripts/gcp_config.sh
+.env
+**/credentials.json
+ml-nba-project-*.json
+*-ci-key.json
+infra/

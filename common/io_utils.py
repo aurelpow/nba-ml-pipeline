@@ -8,6 +8,7 @@ import pandas as pd
 from google.cloud import bigquery
 from typing import Iterable
 from google.api_core.exceptions import NotFound, BadRequest
+from common.config import DevWriteError, PipelineConfig, get_config
 from common.raw_columns import (
     game_id_col,
     game_id_col_alt
@@ -30,21 +31,143 @@ ActualScoresFileName: str = "nba_actual_scores"
 # Post-game evaluation output tables
 EvaluationFileName: str = "nba_model_evaluation"
 EvaluationDetailFileName: str = "nba_model_evaluation_detail"
+# One-shot table: career-high TTFL score per player in past seasons
+HistoricTtflMaxFileName: str = "nba_historic_ttfl_max"
 
 # Define the path to the databases folder.
 databases_path: str = "databases/"
-PROJECT_ID = "ml-nba-project"
-DATASET_ID = "nba_dataset"
+
+# Every BigQuery table is either RAW (collected from the NBA API, read from the
+# source dataset) or OUTPUT (produced by the models, written to the output
+# dataset). Dev reads prod raw data and writes its outputs to its own dataset.
+TABLE_KIND_RAW: str = "raw"
+TABLE_KIND_OUTPUT: str = "output"
+TABLE_KINDS: dict[str, str] = {
+    BoxscoreFileName: TABLE_KIND_RAW,
+    AdvancedBoxscoreFileName: TABLE_KIND_RAW,
+    PlayersFileName: TABLE_KIND_RAW,
+    TeamsFileName: TABLE_KIND_RAW,
+    ScheduleFileName: TABLE_KIND_RAW,
+    FutureGamesFileName: TABLE_KIND_RAW,
+    InjuryReportFileName: TABLE_KIND_RAW,
+    AvailabilityFileName: TABLE_KIND_RAW,
+    ActualScoresFileName: TABLE_KIND_RAW,
+    HistoricTtflMaxFileName: TABLE_KIND_RAW,
+    PredictionsFileName: TABLE_KIND_OUTPUT,
+    MetricsFileName: TABLE_KIND_OUTPUT,
+    EvaluationFileName: TABLE_KIND_OUTPUT,
+    EvaluationDetailFileName: TABLE_KIND_OUTPUT,
+}
+
+# Nullable column recording which environment wrote an output row.
+environment_col: str = "environment"
 
 
-def _table_ref(table_name: str) -> str:
-    return f"{PROJECT_ID}.{DATASET_ID}.{table_name}"
+def table_kind(table_name: str) -> str:
+    """Return TABLE_KIND_RAW or TABLE_KIND_OUTPUT for a table name.
+
+    Raises:
+        ValueError: If the table is not classified in TABLE_KINDS.
+    """
+    try:
+        return TABLE_KINDS[table_name]
+    except KeyError:
+        raise ValueError(
+            f"Table {table_name!r} is not classified in TABLE_KINDS (common/io_utils.py)."
+        ) from None
+
+
+def resolve_read_table_id(table_name: str, config: PipelineConfig | None = None) -> str:
+    """Fully-qualified BigQuery id to read a table from.
+
+    Raw tables come from the source dataset, outputs from the output dataset.
+    """
+    config = config or get_config()
+    dataset = (
+        config.source_dataset
+        if table_kind(table_name) == TABLE_KIND_RAW
+        else config.output_dataset
+    )
+    return f"{config.project_id}.{dataset}.{table_name}"
+
+
+def resolve_write_table_id(table_name: str, config: PipelineConfig | None = None) -> str:
+    """Fully-qualified BigQuery id to write a table to, with the dev write guard.
+
+    In dev, raw tables are refused unless ALLOW_DEV_RAW_WRITES=true (they then go
+    to the output dataset), and no write may ever target the source dataset.
+
+    Raises:
+        DevWriteError: If a dev run would write to the source (prod) dataset.
+    """
+    config = config or get_config()
+    kind = table_kind(table_name)
+    if not config.is_dev:
+        dataset = config.source_dataset if kind == TABLE_KIND_RAW else config.output_dataset
+        return f"{config.project_id}.{dataset}.{table_name}"
+
+    if kind == TABLE_KIND_RAW and not config.allow_dev_raw_writes:
+        raise DevWriteError(
+            f"ENV=dev: refusing to write raw table {table_name!r}. Dev reads raw tables "
+            f"from {config.source_dataset!r}; set ALLOW_DEV_RAW_WRITES=true to write "
+            f"them to {config.output_dataset!r} instead."
+        )
+    if config.output_dataset == config.source_dataset:
+        raise DevWriteError(
+            f"ENV=dev: refusing to write {table_name!r} to the source dataset "
+            f"{config.source_dataset!r}. Set BQ_OUTPUT_DATASET to the dev dataset."
+        )
+    return f"{config.project_id}.{config.output_dataset}.{table_name}"
+
+
+def describe_table_routing(config: PipelineConfig | None = None) -> list[str]:
+    """Human-readable lines describing where each table is read from and written to."""
+    config = config or get_config()
+    lines = [
+        f"ENV={config.env} project={config.project_id} "
+        f"source_dataset={config.source_dataset} output_dataset={config.output_dataset} "
+        f"model_bucket={config.model_bucket or '-'} "
+        f"allow_dev_raw_writes={str(config.allow_dev_raw_writes).lower()}"
+    ]
+    for name in sorted(TABLE_KINDS):
+        try:
+            write_id = resolve_write_table_id(name, config)
+        except DevWriteError:
+            write_id = "BLOCKED"
+        lines.append(
+            f"  [{TABLE_KINDS[name]:<6}] {name}: read={resolve_read_table_id(name, config)} "
+            f"write={write_id}"
+        )
+    return lines
+
+
+def _add_environment_column(df: pd.DataFrame, table_name: str) -> None:
+    """Tag output rows with the environment that wrote them (raw tables untouched)."""
+    if TABLE_KINDS.get(table_name) == TABLE_KIND_OUTPUT:
+        df[environment_col] = get_config().env
+
+
+def _load_job_config(
+    table_name: str, write_disposition: str, autodetect: bool
+) -> bigquery.LoadJobConfig:
+    """LoadJobConfig; appends to output tables may add new nullable columns."""
+    job_config = bigquery.LoadJobConfig(
+        write_disposition=write_disposition, autodetect=autodetect
+    )
+    if (
+        write_disposition == "WRITE_APPEND"
+        and TABLE_KINDS.get(table_name) == TABLE_KIND_OUTPUT
+    ):
+        job_config.schema_update_options = [
+            bigquery.SchemaUpdateOption.ALLOW_FIELD_ADDITION
+        ]
+    return job_config
 
 
 def delete_rows_by_evaluation_date(table_name: str, evaluation_date: str) -> int:
     """Delete rows where evaluation_date matches, used for idempotent evaluation writes."""
+    table_id = resolve_write_table_id(table_name)
     client = bigquery.Client()
-    table_id = _table_ref(table_name)
     try:
         client.get_table(table_id)
     except NotFound:
@@ -202,6 +325,7 @@ def save_database(
 
     # Add aud_modification_date column (datetime)
     df["aud_modification_date"] = pd.Timestamp.now(tz="Europe/Madrid")
+    _add_environment_column(df, table_name)
 
     if mode == "local":
         path = f"databases/{table_name}.csv"
@@ -212,8 +336,9 @@ def save_database(
     if mode != "bq":
         raise ValueError("Invalid mode: choose 'local' or 'bq'")
 
+    # Resolve (and guard) before touching BigQuery.
+    table_id = resolve_write_table_id(table_name)
     client = bigquery.Client()
-    table_id = _table_ref(table_name)
 
     has_game_id = game_id_col in df.columns or game_id_col_alt in df.columns
 
@@ -227,15 +352,9 @@ def save_database(
             f"🧹 Deleted {deleted} rows in {table_id} for {len(unique_ids)} {id_col}(s)."
         )
 
-        load_config = bigquery.LoadJobConfig(
-            write_disposition="WRITE_APPEND",
-            autodetect=autodetect_schema,
-        )
+        load_config = _load_job_config(table_name, "WRITE_APPEND", autodetect_schema)
     else:
-        load_config = bigquery.LoadJobConfig(
-            write_disposition=write_disposition,
-            autodetect=autodetect_schema,
-        )
+        load_config = _load_job_config(table_name, write_disposition, autodetect_schema)
 
     job = client.load_table_from_dataframe(df, table_id, job_config=load_config)
     try:
@@ -269,6 +388,7 @@ def save_predictions(df: pd.DataFrame, table_name: str, mode: str = "bq") -> Non
 
     # Add audit timestamp
     df["aud_modification_date"] = pd.Timestamp.now(tz="Europe/Madrid")
+    _add_environment_column(df, table_name)
 
     if mode == "local":
         # Local mode: load existing, filter out duplicates, append new
@@ -320,18 +440,16 @@ def save_predictions(df: pd.DataFrame, table_name: str, mode: str = "bq") -> Non
     if mode != "bq":
         raise ValueError("Invalid mode: choose 'local' or 'bq'")
 
-    # BigQuery mode
+    # BigQuery mode — resolve (and guard) before touching BigQuery.
+    table_id = resolve_write_table_id(table_name)
     client = bigquery.Client()
-    table_id = _table_ref(table_name)
 
     # Delete existing predictions for same composite keys
     deleted = _delete_predictions_by_composite_key(client, table_id, df)
     print(f"🧹 Deleted {deleted} existing predictions for {len(df)} new prediction(s).")
 
     # Append new predictions
-    load_config = bigquery.LoadJobConfig(
-        write_disposition="WRITE_APPEND", autodetect=True
-    )
+    load_config = _load_job_config(table_name, "WRITE_APPEND", autodetect=True)
 
     job = client.load_table_from_dataframe(df, table_id, job_config=load_config)
     try:
@@ -366,9 +484,11 @@ def load_data(FileName: str, mode: str) -> pd.DataFrame:
                 print(f"Error loading local file {path}: {e}")
             return pd.DataFrame()
     elif mode == "bq":
+        # Outside the try: a bad ENV or an unclassified table must fail loudly,
+        # not come back as an empty DataFrame.
+        table_id = resolve_read_table_id(FileName)
         try:
             client = bigquery.Client()
-            table_id = f"ml-nba-project.nba_dataset.{FileName}"
             df_existing = client.list_rows(table_id).to_dataframe()
             print(f"✅ Loaded {len(df_existing)} rows from {table_id}")
             return df_existing

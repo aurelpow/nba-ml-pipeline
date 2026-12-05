@@ -25,10 +25,27 @@ from src.data_collectors.get_nba_schedule import ScheduleData
 from src.data_collectors.get_nba_advanced_boxscore import AdvancedBoxscoreGames
 from src.data_collectors.get_injury_report import InjuryReportCollector
 from src.data_collectors.check_games_scheduled import GamesScheduleChecker
+from src.data_collectors.get_historic_ttfl_max import HistoricTtflMaxCollector
 from src.availability.availability_table import AvailabilityTableBuilder
 from src.predictors.unified_predictor import UnifiedPredictor
 from src.training.train import UnifiedModelTrainer
 from common.parser import build_parser
+from common.config import get_config, raw_writes_allowed
+from common.io_utils import describe_table_routing
+
+# Processes that write raw tables (NBA API data and derived availability).
+# In dev (bq mode) they are skipped unless ALLOW_DEV_RAW_WRITES=true: dev reads
+# the prod raw tables instead of collecting its own.
+RAW_TABLE_PROCESSES: frozenset[str] = frozenset({
+    "get_nba_players",
+    "get_nba_teams",
+    "get_nba_schedule",
+    "get_nba_boxscore_basic",
+    "get_nba_advanced_boxscore",
+    "get_injury_report",
+    "compute_availability",
+    "get_historic_ttfl_max",
+})
 
 
 def main():
@@ -59,14 +76,17 @@ def main():
         "check_games_scheduled",
         "get_injury_report",
         "compute_availability",
+        "get_historic_ttfl_max",
         "train",
         "get_predictions_stats_points",
         "get_predictions_fantasy_points",
         "post_evaluation",
+        "show_config",
     ]
 
     # Strip whitespace and check for validity
     process_name = process_name.strip()
+    config = get_config()
 
     # Check if the process name is valid
     if process_name not in valid_processes:
@@ -77,8 +97,30 @@ def main():
             f"Invalid process name: {process_name}. Valid processes are: {valid_processes}"
         )
 
+    if process_name == "show_config":
+        print(f"Table routing (save_mode={save_mode}):")
+        for line in describe_table_routing(config):
+            print(line)
+        if save_mode == "local":
+            print("  (local mode: every table is databases/<table>.csv)")
+        return
+
+    if save_mode == "bq":
+        print(
+            f"🌍 ENV={config.env} project={config.project_id} "
+            f"source={config.source_dataset} output={config.output_dataset}"
+        )
+
+    if process_name in RAW_TABLE_PROCESSES and not raw_writes_allowed(save_mode, config):
+        print(
+            f"⏭️ Skipping {process_name}: ENV=dev reads raw tables from "
+            f"{config.source_dataset}. Set ALLOW_DEV_RAW_WRITES=true to write them "
+            f"to {config.output_dataset}."
+        )
+        return
+
     # Execute the process
-    elif process_name == "get_nba_players":
+    if process_name == "get_nba_players":
         print(f"Running process: {process_name} with season: {current_season}")
         NbaPlayersData(
             current_season=current_season,
@@ -139,6 +181,18 @@ def main():
         AvailabilityTableBuilder(
             save_mode=save_mode,
             report_date=date,
+        ).run()
+
+    elif process_name == "get_historic_ttfl_max":
+        if not current_season:
+            logging.error("get_historic_ttfl_max requires -s <YYYY-YY>")
+            sys.exit(1)
+        print(f"Running process: {process_name} up to (excluding) season: {current_season}")
+        HistoricTtflMaxCollector(
+            current_season=current_season,
+            save_mode=save_mode,
+            proxy_user=os.getenv("NBA_PROXY_USER"),
+            proxy_pass=os.getenv("NBA_PROXY_PASS"),
         ).run()
 
     elif process_name == "train":

@@ -2,6 +2,8 @@
 
 This directory contains all deployment and job management scripts for Google Cloud Platform.
 
+> **Environments.** Dev and prod jobs run as separate service accounts (`DEV_/PROD_SERVICE_ACCOUNT`) with `ENV=dev|prod`. Dev reads raw tables from `BQ_SOURCE_DATASET` and writes outputs to `BQ_OUTPUT_DATASET_DEV` and models to `MODEL_BUCKET_DEV`. Prod uses `nba_dataset` and `PROD_MODEL_PATH`. The datasets, buckets, SAs, IAM and job config are managed by Terraform in [infra/](../infra/README.md). The `create_*.sh` scripts re-apply the same env vars on every Jenkins deploy, so keep `gcp_config.sh` and the Terraform values in sync. They stop early if `gcp_config.sh` lacks the new variables (see `gcp_config.sh.example`).
+
 ## 🎯 Quick Navigation
 
 ### Setup & Configuration
@@ -17,6 +19,9 @@ This directory contains all deployment and job management scripts for Google Clo
 - **[run_cloud_job_develop.sh](#run_cloud_job_developsh)** - Execute dev job
 - **[update_cloud_job_develop.sh](#update_cloud_job_developsh)** - Update dev job
 - **[delete_cloud_job_develop.sh](#delete_cloud_job_developsh)** - Delete dev job
+
+### One-shot Jobs
+- **[run_historic_ttfl_max_once.sh](run_historic_ttfl_max_once.sh)** - Build `nba_historic_ttfl_max` once (creates, runs, then deletes its own Cloud Run Job; needs the develop image to contain the code). It writes a raw table, so it runs with `ENV=prod` as `PROD_SERVICE_ACCOUNT`
 
 ### Production Jobs
 - **[create_cloud_run_job_production.sh](#create_cloud_run_job_productionsh)** - Create prod job
@@ -311,9 +316,8 @@ cp scripts/gcp_config.sh.example scripts/gcp_config.sh
 # 2. Verify config
 source scripts/gcp_config.sh --show
 
-# 3. Create storage folders
-gsutil mkdir gs://${BUCKET_NAME}/models_trained/prod/
-gsutil mkdir gs://${BUCKET_NAME}/models_trained/develop/
+# 3. Create the per-environment buckets, datasets and service accounts
+#    (Terraform, see infra/README.md: bootstrap -> envs/dev -> envs/prod)
 ```
 
 ### Development Testing
@@ -326,7 +330,7 @@ gsutil mkdir gs://${BUCKET_NAME}/models_trained/develop/
 ./scripts/create_cloud_run_job_develop.sh fantasy_points false
 
 # 3. Check results
-gsutil ls gs://${BUCKET_NAME}/models_trained/develop/
+gsutil ls gs://${MODEL_BUCKET_DEV}/models_trained/
 ```
 
 ### Production Deployment

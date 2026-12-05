@@ -244,6 +244,11 @@ def persist_model(
     metrics['target_variable'] = target_variable
     # Convert metrics to DataFrame
     metrics_df = pd.DataFrame([metrics])
+    # Non-quantile targets have None pinball metrics. Cast them to float so the
+    # columns stay FLOAT: a table created by an all-None write would type them
+    # STRING and reject the next quantile target's floats.
+    pinball_cols = [c for c in ("test_pinball", "train_pinball") if c in metrics_df]
+    metrics_df[pinball_cols] = metrics_df[pinball_cols].astype("float64")
 
     save_database(
         df=metrics_df,

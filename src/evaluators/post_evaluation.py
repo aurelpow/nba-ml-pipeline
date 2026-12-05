@@ -263,7 +263,11 @@ class PostGameEvaluator(metaclass=SingletonMeta):
                     f"✅ Discord alert sent for {tier} tier (MAE={row['mae']:.2f})"
                 )
             except Exception as exc:
-                logger.error(f"❌ Discord alert failed for {tier}: {exc}")
+                # Never log the exception text: requests puts the webhook URL,
+                # token included, in HTTPError and ConnectionError messages.
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                detail = f"HTTP {status}" if status else type(exc).__name__
+                logger.error(f"❌ Discord alert failed for {tier}: {detail}")
 
 
     # ------------------------------------------------------------------

@@ -47,6 +47,10 @@ trap 'echo "[ERROR $(ts)] Failed at line $LINENO"; exit 1' ERR
 
 log "▶️ Running all processes for season=$SEASON, date=$DATE (season_type=$SEASON_TYPE, save_mode=$SAVE_MODE)"
 
+# Log where every table is read from / written to (ENV, BQ_SOURCE_DATASET,
+# BQ_OUTPUT_DATASET). In ENV=dev the raw-table collectors below are skipped.
+python main.py -p show_config -sm "$SAVE_MODE"
+
 # ── 1. Schedule refresh ───────────────────────────────────────────────────────
 # The schedule must be refreshed BEFORE the games gate: otherwise a stale schedule
 # (e.g. last season's at a season rollover) reports "no games" forever and the
