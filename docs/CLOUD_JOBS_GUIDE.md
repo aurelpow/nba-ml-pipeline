@@ -321,7 +321,7 @@ gcloud projects get-iam-policy ${PROJECT_ID} \
   --filter="bindings.members:serviceAccount:${DEV_SERVICE_ACCOUNT}"
 ```
 
-`ENV=dev: refusing to write …` (`DevWriteError`) means a dev run tried to write to the source dataset or outside `MODEL_BUCKET`. Check `BQ_OUTPUT_DATASET` / `MODEL_BUCKET` / `MODEL_PATH` on the job; `show_config` prints the routing.
+`ENV=dev: refusing to write …` (`DevWriteError`) means a dev run tried to write to the source dataset or outside `MODEL_BUCKET`, or to upload a model with `MODEL_BUCKET` unset. Check `BQ_OUTPUT_DATASET` / `MODEL_BUCKET` / `MODEL_PATH` on the job; `show_config` prints the routing.
 
 ### Job Execution Fails
 

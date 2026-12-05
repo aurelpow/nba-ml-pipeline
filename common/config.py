@@ -30,7 +30,8 @@ class PipelineConfig:
         project_id: GCP project holding the datasets.
         source_dataset: Dataset holding the raw tables (boxscores, players, ...).
         output_dataset: Dataset receiving the outputs (predictions, metrics, evaluations).
-        model_bucket: GCS bucket for this environment's models (optional).
+        model_bucket: GCS bucket for this environment's models. Optional in prod;
+            in dev, model uploads are refused without it.
         allow_dev_raw_writes: In dev, let collectors write raw tables to the output dataset.
     """
 

@@ -275,10 +275,20 @@ def _check_model_bucket(bucket_name: str) -> None:
     """Refuse to write a dev model outside the dev model bucket.
 
     Raises:
-        DevWriteError: If ENV=dev, MODEL_BUCKET is set and bucket_name differs.
+        DevWriteError: If ENV=dev and MODEL_BUCKET is unset, blank or differs
+            from bucket_name.
     """
     config = get_config()
-    if config.is_dev and config.model_bucket and bucket_name != config.model_bucket:
+    if not config.is_dev:
+        return
+    if not config.model_bucket:
+        # Without MODEL_BUCKET there is nothing to compare against: refuse
+        # rather than let an incomplete dev config overwrite prod models.
+        raise DevWriteError(
+            f"ENV=dev: refusing to write a model to gs://{bucket_name}; "
+            "set MODEL_BUCKET to the dev model bucket."
+        )
+    if bucket_name != config.model_bucket:
         raise DevWriteError(
             f"ENV=dev: refusing to write a model to gs://{bucket_name}; "
             f"dev models go to gs://{config.model_bucket} (MODEL_BUCKET)."

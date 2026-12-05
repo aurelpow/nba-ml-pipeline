@@ -21,7 +21,7 @@ from common.io_utils import (
     save_database,
     save_predictions,
 )
-from common.model_utils import _check_model_bucket
+from common.model_utils import _check_model_bucket, save_model_artifact
 from tests.test_config import env
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -178,8 +178,23 @@ class TestModelBucketGuard(unittest.TestCase):
             with self.assertRaises(DevWriteError):
                 _check_model_bucket("models-prod")
 
+    def test_dev_missing_bucket(self):
+        """An unset or blank MODEL_BUCKET in dev blocks the upload."""
+        for extra in ({}, {"MODEL_BUCKET": ""}, {"MODEL_BUCKET": "  "}):
+            with env(**DEV, **extra), \
+                    patch("common.model_utils.storage.Client") as mock_storage:
+                with self.assertRaises(DevWriteError):
+                    save_model_artifact(
+                        model=None, metrics={}, feature_cols=[], target="points",
+                        key_stats={}, categorical_cols=[], save_mode="bq",
+                        filepath="gs://ml-nba-project_cloudbuild/models_trained/prod",
+                    )
+            mock_storage.assert_not_called()
+
     def test_prod(self):
         with env(MODEL_BUCKET="models-prod"):
+            _check_model_bucket("legacy-bucket")
+        with env():
             _check_model_bucket("legacy-bucket")
 
 
