@@ -119,7 +119,7 @@ Go to **Manage Jenkins → Credentials → System → Global credentials**
 - **Kind:** Username with password
 - **ID:** `github-token`
 - **Username:** Your GitHub username
-- **Password:** Personal Access Token (PAT) with `repo` scope
+- **Password:** fine-grained token for this repository only, with **Commit statuses: Read and write** and **Contents: Read-only** (scans the repo and posts build statuses)
 
 ### 4. Create Multibranch Pipeline (Recommended)
 
@@ -137,24 +137,27 @@ Go to **Manage Jenkins → Credentials → System → Global credentials**
 
 **Configure Branch Sources:**
 
-4. **Branch Sources** → **Add source** → **Git**
-5. **Project Repository:**
+4. **Branch Sources** → **Add source** → **GitHub** (a plain **Git** source builds too, but cannot post statuses to GitHub)
+5. **Credentials:** Select `github-token`
+6. **Repository HTTPS URL:**
    ```
    https://github.com/aurelpow/nba-ml-pipeline.git
    ```
-6. **Credentials:** Select `github-token`
 
 **Configure Branch Discovery:**
 
-7. **Behaviors** → **Add** → **"Discover branches"**
-   - **Strategy:** All branches
+7. **Behaviors** → **"Discover branches"**
+   - **Strategy:** All branches (the default excludes branches with an open PR, which removes the `dev` job)
+   - Delete the two **"Discover pull requests"** behaviors
 
 8. **Behaviors** → **Add** → **"Filter by name (with regular expression)"**
    - **Regular expression:**
      ```
-     (dev|master|feature/.*)
+     (dev|master|feature/.*|hotfix-.*)
      ```
-   - This ensures only `dev`, `master` and `feature/*` branches trigger builds (`feature/*` deploys to the develop environment)
+   - This ensures only `dev`, `master`, `feature/*` and `hotfix-*` branches trigger builds (`feature/*` and `hotfix-*` deploy to the develop environment)
+
+Each build then shows on GitHub as a `continuous-integration/jenkins/branch` check linking to the build on `http://localhost:8080/`. See [docs/JENKINS_SETUP.md](../docs/JENKINS_SETUP.md#4-create-the-pipeline-job) before changing the source of an existing job: it rebuilds every branch, `master` included.
 
 **Build Configuration:**
 
