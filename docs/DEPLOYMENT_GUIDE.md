@@ -20,7 +20,7 @@ Jenkins deploys `master` to **production** and `dev`, `hotfix-*` and `feature/*`
 | Service account | `nba-pipeline-dev` | `nba-pipeline-prod` |
 | Raw tables read from | `nba_dataset` (read-only) | `nba_dataset` |
 | Outputs written to | `nba_dataset_dev` | `nba_dataset` |
-| Models | `gs://<MODEL_BUCKET_DEV>/models_trained` | `PROD_MODEL_PATH` (legacy `gs://<BUCKET_NAME>/models_trained/prod` until migrated) |
+| Models | `gs://<MODEL_BUCKET_DEV>/models_trained` | `PROD_MODEL_PATH` (`gs://<MODEL_BUCKET_PROD>/models_trained`) |
 
 ### How the code picks its environment
 

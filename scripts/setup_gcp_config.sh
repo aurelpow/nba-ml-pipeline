@@ -48,8 +48,8 @@ read -p "Prod models bucket [${PROJECT_ID}-models-prod]: " MODEL_BUCKET_PROD
 MODEL_BUCKET_PROD=${MODEL_BUCKET_PROD:-${PROJECT_ID}-models-prod}
 read -p "Dev models bucket [${PROJECT_ID}-models-dev]: " MODEL_BUCKET_DEV
 MODEL_BUCKET_DEV=${MODEL_BUCKET_DEV:-${PROJECT_ID}-models-dev}
-read -p "Prod model path [gs://${BUCKET_NAME}/models_trained/prod] (legacy until migrated): " PROD_MODEL_PATH
-PROD_MODEL_PATH=${PROD_MODEL_PATH:-gs://${BUCKET_NAME}/models_trained/prod}
+read -p "Prod model path [gs://${MODEL_BUCKET_PROD}/models_trained]: " PROD_MODEL_PATH
+PROD_MODEL_PATH=${PROD_MODEL_PATH:-gs://${MODEL_BUCKET_PROD}/models_trained}
 read -p "Source (raw) BigQuery dataset [nba_dataset]: " BQ_SOURCE_DATASET
 BQ_SOURCE_DATASET=${BQ_SOURCE_DATASET:-nba_dataset}
 read -p "Prod output BigQuery dataset [nba_dataset]: " BQ_OUTPUT_DATASET_PROD

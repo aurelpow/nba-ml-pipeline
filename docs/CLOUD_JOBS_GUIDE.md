@@ -19,7 +19,7 @@ export IMAGE_NAME="your-image-name"              # Docker image name
 # Per-environment resources (created by infra/, Terraform)
 export MODEL_BUCKET_PROD="your-project-id-models-prod"
 export MODEL_BUCKET_DEV="your-project-id-models-dev"
-export PROD_MODEL_PATH="gs://${BUCKET_NAME}/${MODELS_FOLDER}/prod"
+export PROD_MODEL_PATH="gs://${MODEL_BUCKET_PROD}/${MODELS_FOLDER}"
 export BQ_SOURCE_DATASET="nba_dataset"           # raw tables, read by both envs
 export BQ_OUTPUT_DATASET_PROD="nba_dataset"
 export BQ_OUTPUT_DATASET_DEV="nba_dataset_dev"
@@ -66,7 +66,7 @@ gs://<MODEL_BUCKET_PROD>/models_trained/       # after the migration
 └── fantasy_points_model.pkl
 ```
 
-Until the models are migrated, prod still uses the legacy path `gs://<BUCKET_NAME>/models_trained/prod/` (`PROD_MODEL_PATH`). The copy commands are in [infra/README.md](../infra/README.md#model-migration-prod). Dev can only write models to `MODEL_BUCKET` (code guard + IAM).
+Prod models live in `gs://<MODEL_BUCKET_PROD>/models_trained/` (`PROD_MODEL_PATH`). The old copies stay in `gs://<BUCKET_NAME>/models_trained/prod/`; the copy commands are in [infra/README.md](../infra/README.md#model-migration-prod). Dev can only write models to `MODEL_BUCKET` (code guard + IAM).
 
 ---
 
@@ -260,7 +260,7 @@ gcloud run jobs executions logs $(
 # List develop models
 gsutil ls -lh gs://${MODEL_BUCKET_DEV}/models_trained/
 
-# List production models (legacy path until migrated, see PROD_MODEL_PATH)
+# List production models (see PROD_MODEL_PATH)
 gsutil ls -lh ${PROD_MODEL_PATH}/
 
 # Download model for inspection (add -a to list previous versions)
@@ -292,7 +292,7 @@ export SAVE_MODE="bq"
 
 export MODEL_BUCKET_PROD="ml-nba-project-models-prod"
 export MODEL_BUCKET_DEV="ml-nba-project-models-dev"
-export PROD_MODEL_PATH="gs://${BUCKET_NAME}/${MODELS_FOLDER}/prod"   # legacy until migrated
+export PROD_MODEL_PATH="gs://${MODEL_BUCKET_PROD}/${MODELS_FOLDER}"
 export DEV_MODEL_PATH="gs://${MODEL_BUCKET_DEV}/${MODELS_FOLDER}"
 export BQ_SOURCE_DATASET="nba_dataset"
 export BQ_OUTPUT_DATASET_PROD="nba_dataset"
