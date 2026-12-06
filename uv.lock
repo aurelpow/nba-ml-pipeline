@@ -500,7 +500,7 @@ wheels = [
 
 [[package]]
 name = "nba-ml-pipeline"
-version = "0.7.0"
+version = "0.7.1"
 source = { virtual = "." }
 dependencies = [
     { name = "db-dtypes" },
