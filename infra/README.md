@@ -107,7 +107,7 @@ gcloud storage cp 'gs://ml-nba-project_cloudbuild/models_trained/develop/*.pkl' 
 Quote the source: zsh stops with "no matches found" on an unquoted `*`. Then:
 1. `envs/prod/variables.tf`: `prod_model_path` now defaults to `gs://ml-nba-project-models-prod/models_trained`. Plan + apply.
 2. `gcp_config.sh`: `PROD_MODEL_PATH="gs://${MODEL_BUCKET_PROD}/${MODELS_FOLDER}"`, then re-upload to Jenkins (every master build re-applies it).
-3. After a successful prod run on the new path, delete `google_storage_bucket_iam_member.legacy_models_admin` from `envs/prod/main.tf`. The old objects stay where they are; nothing is deleted.
+3. Done after the first successful prod run on the new path: `google_storage_bucket_iam_member.legacy_models_admin` is removed from `envs/prod/main.tf`, so the prod SA can no longer write to the legacy bucket. The old objects stay where they are; nothing is deleted.
 
 ## Validation after a dev run
 

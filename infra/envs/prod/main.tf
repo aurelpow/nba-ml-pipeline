@@ -96,11 +96,3 @@ resource "google_storage_bucket" "legacy" {
     prevent_destroy = true
   }
 }
-
-# The prod job keeps reading/writing models_trained/prod here until the
-# migration. Remove after prod_model_path points to the new bucket.
-resource "google_storage_bucket_iam_member" "legacy_models_admin" {
-  bucket = google_storage_bucket.legacy.name
-  role   = "roles/storage.objectAdmin"
-  member = "serviceAccount:${module.nba_env.service_account_email}"
-}
