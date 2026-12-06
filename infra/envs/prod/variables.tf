@@ -54,9 +54,9 @@ variable "season" {
 }
 
 variable "tune_params" {
-  description = "TUNE_PARAMS of the prod job (copied from the live job; note run_all.sh reads TUNE_HYPERPARAMETERS)."
+  description = "TUNE_PARAMS of the prod job. Keep it equal to gcp_config.sh, which every master build re-applies. No effect today: run_all.sh reads TUNE_HYPERPARAMETERS."
   type        = string
-  default     = "true"
+  default     = "false"
 }
 
 variable "scheduler_service_account_email" {
