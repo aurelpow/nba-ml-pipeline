@@ -33,12 +33,12 @@ variable "legacy_bucket_name" {
 
 variable "prod_model_path" {
   description = <<-EOT
-    MODEL_PATH of the prod job. Stays on the legacy bucket until the models are
-    copied (see infra/README.md), then set it to
-    "gs://ml-nba-project-models-prod/models_trained".
+    MODEL_PATH of the prod job. Models were copied from the legacy bucket
+    (gs://ml-nba-project_cloudbuild/models_trained/prod) to the new prod bucket.
+    Keep it equal to PROD_MODEL_PATH in gcp_config.sh.
   EOT
   type        = string
-  default     = "gs://ml-nba-project_cloudbuild/models_trained/prod"
+  default     = "gs://ml-nba-project-models-prod/models_trained"
 }
 
 variable "image" {

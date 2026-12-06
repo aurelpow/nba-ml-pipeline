@@ -30,9 +30,10 @@ export MODEL_BUCKET_PROD="your-project-id-models-prod"   # REPLACE: e.g., "ml-nb
 export MODEL_BUCKET_DEV="your-project-id-models-dev"     # REPLACE: e.g., "ml-nba-project-models-dev"
 
 # Model directories passed to the jobs as MODEL_PATH.
-# PROD stays on the legacy path until the models are copied (see infra/README.md),
-# then switch it to "gs://${MODEL_BUCKET_PROD}/${MODELS_FOLDER}".
-export PROD_MODEL_PATH="gs://${BUCKET_NAME}/${MODELS_FOLDER}/prod"
+# PROD uses its own bucket. Keep it equal to prod_model_path in infra/envs/prod
+# (a legacy install still on "gs://${BUCKET_NAME}/${MODELS_FOLDER}/prod" must copy
+# its models first, see infra/README.md).
+export PROD_MODEL_PATH="gs://${MODEL_BUCKET_PROD}/${MODELS_FOLDER}"
 export DEV_MODEL_PATH="gs://${MODEL_BUCKET_DEV}/${MODELS_FOLDER}"
 
 # 🗄️ BigQuery datasets

@@ -97,16 +97,16 @@ Prod is safe in any order. The new image without `ENV` uses `nba_dataset`, and t
 
 ## Model migration (prod)
 
-Prod keeps reading and writing `gs://ml-nba-project_cloudbuild/models_trained/prod` until you move it:
+Prod used to read and write `gs://ml-nba-project_cloudbuild/models_trained/prod`. The models were copied to the new bucket (2026-12-06; the old copies stay untouched):
 
 ```bash
-gsutil -m cp gs://ml-nba-project_cloudbuild/models_trained/prod/*.pkl    gs://ml-nba-project-models-prod/models_trained/
-gsutil -m cp gs://ml-nba-project_cloudbuild/models_trained/develop/*.pkl gs://ml-nba-project-models-dev/models_trained/
+gcloud storage cp 'gs://ml-nba-project_cloudbuild/models_trained/prod/*.pkl'    gs://ml-nba-project-models-prod/models_trained/ --project ml-nba-project
+gcloud storage cp 'gs://ml-nba-project_cloudbuild/models_trained/develop/*.pkl' gs://ml-nba-project-models-dev/models_trained/ --project ml-nba-project
 ```
 
-Then:
-1. `envs/prod/terraform.tfvars`: `prod_model_path = "gs://ml-nba-project-models-prod/models_trained"`, then plan + apply.
-2. `gcp_config.sh`: `PROD_MODEL_PATH="gs://${MODEL_BUCKET_PROD}/${MODELS_FOLDER}"`, then re-upload to Jenkins.
+Quote the source: zsh stops with "no matches found" on an unquoted `*`. Then:
+1. `envs/prod/variables.tf`: `prod_model_path` now defaults to `gs://ml-nba-project-models-prod/models_trained`. Plan + apply.
+2. `gcp_config.sh`: `PROD_MODEL_PATH="gs://${MODEL_BUCKET_PROD}/${MODELS_FOLDER}"`, then re-upload to Jenkins (every master build re-applies it).
 3. After a successful prod run on the new path, delete `google_storage_bucket_iam_member.legacy_models_admin` from `envs/prod/main.tf`. The old objects stay where they are; nothing is deleted.
 
 ## Validation after a dev run
