@@ -39,9 +39,34 @@ from common.feature_engineering import (
     get_final_df,
     count_games_played,
 )
-from common.raw_columns import game_id_col, season_col
+from common.raw_columns import season_col
 
 logger = logging.getLogger(__name__)
+
+
+def check_artifact_schema(model: Any, encoder: Any) -> None:
+    """Refuse artifacts trained with the legacy "season" categorical feature.
+
+    Before game_type, "season" (gameId[1:3] + 2000, really the game type) was
+    one-hot encoded, and the opponent-position averages were grouped by that
+    value. Current features can't reproduce that space, so such a model would
+    silently predict from mismatched inputs.
+
+    Args:
+        model: The trained model (checked through its feature_name_).
+        encoder: The saved OneHotEncoder, or None.
+
+    Raises:
+        ValueError: If the encoder or the model expects a season category.
+    """
+    encoder_cols = [str(c) for c in getattr(encoder, "feature_names_in_", [])]
+    model_cols = [str(c) for c in getattr(model, "feature_name_", [])]
+    if season_col in encoder_cols or any(c.startswith(f"{season_col}_") for c in model_cols):
+        raise ValueError(
+            "This model artifact was trained with the legacy 'season' categorical "
+            "feature and can't be served with the current features. Retrain it "
+            "(python main.py -p train ...) before predicting."
+        )
 
 
 class UnifiedPredictor(metaclass=SingletonMeta):
@@ -279,38 +304,15 @@ class UnifiedPredictor(metaclass=SingletonMeta):
             key_stats=self.key_stats, rolling_periods=self.rolling_windows
         )
 
-        # Encode Categoricals with the training encoder (legacy artifacts
-        # without one fit a new encoder; columns are realigned to the model).
-        # categorical_cols must match what the artifact was actually trained
-        # on, not the current config: older artifacts one-hot encoded
-        # "season" instead of "game_type".
-        categorical_cols = self.categorical_cols
-        if encoder is not None:
-            categorical_cols = list(
-                getattr(encoder, "feature_names_in_", categorical_cols)
-            )
-        elif any(
-            str(name).startswith(f"{season_col}_")
-            for name in getattr(model, "feature_name_", [])
-        ):
-            categorical_cols = [
-                season_col if col == "game_type" else col
-                for col in categorical_cols
-            ]
+        # Artifacts trained before game_type one-hot encoded "season" and used
+        # features grouped differently. They can't be served faithfully, so
+        # refuse them instead of predicting from a mismatched feature space.
+        check_artifact_schema(model, encoder)
 
-        if season_col in categorical_cols:
-            logger.warning(
-                "Legacy model artifact expects a 'season' categorical feature; "
-                "rebuilding it as the old gameId[1:3]+2000 value to match "
-                "training. Retrain this model to drop the fallback."
-            )
-            features_df = features_df.copy()
-            features_df[season_col] = (
-                features_df[game_id_col].astype(str).str[1:3].astype(int) + 2000
-            )
-
+        # Encode Categoricals with the training encoder (artifacts without one
+        # fit a new encoder; columns are realigned to the model)
         encoded_df, encoded_feature_names, _ = encode_categorical_features(
-            df=features_df, categorical_cols=categorical_cols, encoder=encoder
+            df=features_df, categorical_cols=self.categorical_cols, encoder=encoder
         )
 
         # Get final predictions DataFrame

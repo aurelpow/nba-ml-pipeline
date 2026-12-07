@@ -155,23 +155,28 @@ class TestFeatureEngineering(unittest.TestCase):
         self.assertIn("avg_points_opp_position_all", df.columns)
 
     def test_historical_features_season_join(self):
-        # Two rows share the same (position_group, opponent, game_date) but
-        # belong to different seasons: the merge must not cross-match them.
+        # last_10 spans seasons; "all" restarts with each season. Each row only
+        # sees earlier dates, and the join keeps one row per input row.
         df = pd.DataFrame(
             {
                 "position": ["G", "G", "G"],
                 "position_group": ["G", "G", "G"],
                 "opponent": [100, 100, 100],
                 "game_date": pd.to_datetime(
-                    ["2024-01-01", "2024-01-02", "2024-01-02"]
+                    ["2025-03-01", "2025-04-01", "2025-10-22"]
                 ),
-                "season": [2023, 2023, 2024],
+                "season": [2024, 2024, 2025],
                 "points": [10, 30, 100],
             }
         )
         final_df = create_historical_features(df)
-        # One output row per input row, not a duplicate match across seasons
         self.assertEqual(len(final_df), len(df))
+        self.assertEqual(
+            final_df["avg_points_opp_position_last_10"].tolist(), [0.0, 10.0, 20.0]
+        )
+        self.assertEqual(
+            final_df["avg_points_opp_position_all"].tolist(), [0.0, 10.0, 0.0]
+        )
 
     def test_normalize_features(self):
         df = merge_data(self.box, self.adv, self.players)

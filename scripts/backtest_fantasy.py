@@ -22,15 +22,18 @@ Usage (from the repository root):
 
     # 3. Compare the versions: prints the table and saves it as CSV
     python scripts/backtest_fantasy.py compare --labels old new
+
+    # Training window and retraining: train only on games from --train-from on,
+    # and retrain every N predicted game days (production retrains daily)
+    python scripts/backtest_fantasy.py run --label new_2y --train-from 2024-10-01 --retrain-every 7
 """
 
 import argparse
-import datetime
 import logging
 import os
 import sys
 import time
-from typing import Dict, List
+from typing import Callable, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -138,30 +141,46 @@ def run_version(args: argparse.Namespace) -> None:
     box_dates = pd.to_datetime(box["game_date"])
     adv_dates = pd.to_datetime(adv["game_date"])
 
-    # 1. Train on data strictly before the start date
-    train_map = {
-        BoxscoreFileName: box[box_dates < start].copy(),
-        AdvancedBoxscoreFileName: adv[adv_dates < start].copy(),
-        PlayersFileName: tables["nba_players_df"].copy(),
-    }
+    train_from: Optional[pd.Timestamp] = (
+        pd.Timestamp(args.train_from) if args.train_from else None
+    )
     model_dir = os.path.join(args.out_dir, "models", args.label)
     os.makedirs(model_dir, exist_ok=True)
     artifact_file = os.path.join(model_dir, "fantasy_points_model.pkl")
     if os.path.exists(artifact_file):
         os.remove(artifact_file)  # never reuse params from an earlier backtest
 
-    t0 = time.time()
-    with patch(
-        "common.training_helpers.load_data",
-        side_effect=lambda name, mode: train_map[name].copy(),
-    ), patch("common.training_helpers.save_database", side_effect=_local_only_writer):
-        UnifiedModelTrainer(
-            target="fantasy_points", model_path=model_dir, save_mode="local"
-        ).run(tune_params=args.tune)
-    logger.info(f"[{args.label}] trained in {time.time() - t0:.0f}s")
+    def train(cutoff: pd.Timestamp, tune: bool) -> tuple:
+        """Train on games before cutoff (and from train_from on, if set)."""
+        box_mask, adv_mask = box_dates < cutoff, adv_dates < cutoff
+        if train_from is not None:
+            box_mask &= box_dates >= train_from
+            adv_mask &= adv_dates >= train_from
+        train_map = {
+            BoxscoreFileName: box[box_mask].copy(),
+            AdvancedBoxscoreFileName: adv[adv_mask].copy(),
+            PlayersFileName: tables["nba_players_df"].copy(),
+        }
+        t0 = time.time()
+        with patch(
+            "common.training_helpers.load_data",
+            side_effect=lambda name, mode: train_map[name].copy(),
+        ), patch(
+            "common.training_helpers.save_database", side_effect=_local_only_writer
+        ):
+            UnifiedModelTrainer(
+                target="fantasy_points", model_path=model_dir, save_mode="local"
+            ).run(tune_params=tune)
+        logger.info(
+            f"[{args.label}] trained on {int(box_mask.sum()):,} rows before "
+            f"{cutoff.date()} in {time.time() - t0:.0f}s"
+        )
+        artifact = load_model_artifact(artifact_file, "fantasy_points", mode="local")
+        return artifact["model"], artifact.get("encoder")
 
-    artifact = load_model_artifact(artifact_file, "fantasy_points", mode="local")
-    model, encoder = artifact["model"], artifact.get("encoder")
+    # 1. Train on data strictly before the start date. Later retrains reuse the
+    #    first run's params (tune_params=False), like the daily job.
+    model, encoder = train(start, args.tune)
 
     # 2. Predict each game day, features rebuilt from data before that day
     days = sorted(d for d in box_dates.dt.normalize().unique() if d >= start)
@@ -169,7 +188,9 @@ def run_version(args: argparse.Namespace) -> None:
         days = [d for d in days if d <= pd.Timestamp(args.end)]
 
     scored: List[pd.DataFrame] = []
-    for day in days:
+    for i, day in enumerate(days):
+        if args.retrain_every and i and i % args.retrain_every == 0:
+            model, encoder = train(day, tune=False)
         t0 = time.time()
         day_str = day.strftime("%Y-%m-%d")
         SingletonMeta._instances.pop(UnifiedPredictor, None)
@@ -241,7 +262,7 @@ def run_version(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _per_night(df: pd.DataFrame, fn) -> float:
+def _per_night(df: pd.DataFrame, fn: Callable[[pd.DataFrame], float]) -> float:
     values = [fn(g) for _, g in df.groupby("game_date")]
     values = [v for v in values if v is not None and not np.isnan(v)]
     return float(np.mean(values)) if values else np.nan
@@ -324,8 +345,10 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_export = sub.add_parser("export", help="read-only export of the raw tables")
-    p_export.add_argument("--project", default="ml-nba-project")
-    p_export.add_argument("--dataset", default="nba_dataset")
+    p_export.add_argument("--project", default=None, help="default: GCP_PROJECT_ID")
+    p_export.add_argument(
+        "--dataset", default=None, help="default: BQ_SOURCE_DATASET (raw tables)"
+    )
 
     p_run = sub.add_parser("run", help="train + predict + score one code version")
     p_run.add_argument("--label", required=True)
@@ -333,6 +356,15 @@ def main() -> None:
     p_run.add_argument("--start", default="2026-10-23", help="first predicted day")
     p_run.add_argument("--end", default=None, help="last predicted day (default: latest)")
     p_run.add_argument("--tune", action="store_true", help="tune hyperparameters")
+    p_run.add_argument(
+        "--train-from", default=None, help="first training day (default: all history)"
+    )
+    p_run.add_argument(
+        "--retrain-every",
+        type=int,
+        default=0,
+        help="retrain every N predicted game days (default 0: train once)",
+    )
 
     p_cmp = sub.add_parser("compare", help="compare versions")
     p_cmp.add_argument("--labels", nargs="+", default=["old", "new"])
@@ -340,7 +372,15 @@ def main() -> None:
     args = parser.parse_args()
     os.makedirs(args.out_dir, exist_ok=True)
     if args.command == "export":
-        export_tables(args.data_dir, args.project, args.dataset)
+        sys.path.insert(0, REPO_ROOT)
+        from common.config import get_config
+
+        config = get_config()
+        export_tables(
+            args.data_dir,
+            args.project or config.project_id,
+            args.dataset or config.source_dataset,
+        )
     elif args.command == "run":
         run_version(args)
     else:

@@ -256,11 +256,9 @@ class TestPredictorTonightFeatures(unittest.TestCase):
         self.assertEqual(len(predictions), 2)
         self.assertEqual(predictions["opponentId"].iloc[0], T3)
 
-    def test_legacy_season_encoder(self):
-        # Pre-game_type encoder: categorical_cols was ["is_home", "season",
-        # "position_group"], season = gameId[1:3] + 2000 (buggy game-type-like
-        # value, not a real season). It must still see that value, not the
-        # current real season (gameId[3:5] + 2000).
+    def test_legacy_season_artifact(self):
+        # Pre-game_type artifacts one-hot encoded "season": refuse them, either
+        # through the encoder's input names or the model's feature names.
         train_cats = pd.DataFrame(
             {
                 "is_home": [True, False, True],
@@ -278,13 +276,13 @@ class TestPredictorTonightFeatures(unittest.TestCase):
             ScheduleFileName: _schedule(),
             AvailabilityFileName: pd.DataFrame(),
         }
-        model = _RecordingModel()
-        self.predictor.transform_data(data_map, model, encoder)
+        with self.assertRaisesRegex(ValueError, "Retrain"):
+            self.predictor.transform_data(data_map, _RecordingModel(), encoder)
 
-        # TONIGHT_GAME "0022600110"[1:3] -> 02 -> legacy season 2002
-        X = model.X.iloc[0]
-        self.assertEqual(X["season_2002"], 1.0)
-        self.assertEqual(X["season_2004"], 0.0)
+        legacy_model = _RecordingModel()
+        legacy_model.feature_name_ = ["is_home_True", "season_2002"]
+        with self.assertRaisesRegex(ValueError, "Retrain"):
+            self.predictor.transform_data(data_map, legacy_model, None)
 
     def test_persist_empty_predictions(self):
         with patch("src.predictors.unified_predictor.save_predictions") as mock_save:

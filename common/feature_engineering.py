@@ -6,9 +6,13 @@ from numpy.typing import NDArray
 from sklearn.preprocessing import OneHotEncoder
 from common.utils import parse_minutes
 from common.constants import MIN_MINUTES_PER36
-from common.raw_columns import game_id_col, season_col
+from common.raw_columns import game_date_col, game_id_col, season_col
 
 logger = logging.getLogger(__name__)
+
+# Keys of the opponent-position averages: shared by their groupby and the
+# merge back, so the two can't drift apart.
+OPP_POSITION_KEYS: list[str] = ["position_group", "opponent", game_date_col, season_col]
 
 
 def merge_data(
@@ -139,10 +143,10 @@ def add_game_id_columns(df: pd.DataFrame) -> pd.DataFrame:
     Returns:
         pd.DataFrame: DataFrame with the derived columns added.
     """
-    if "gameId" in df.columns:
-        gid = df["gameId"].astype(str).str.split(".").str[0].str.zfill(10)
+    if game_id_col in df.columns:
+        gid = df[game_id_col].astype(str).str.split(".").str[0].str.zfill(10)
         df["game_type"] = gid.str[2].map(GAME_TYPE_CODES).fillna("other")
-        df["season"] = gid.str[3:5].astype(int) + 2000
+        df[season_col] = gid.str[3:5].astype(int) + 2000
     return df
 
 
@@ -219,9 +223,7 @@ def create_historical_features(
 
     # Include the real season (from gameId[3:5]) for the season-specific "all" mean
     df_avg = (
-        df_hist.groupby(
-            ["position_group", "opponent", "game_date", "season"], as_index=False
-        )
+        df_hist.groupby(OPP_POSITION_KEYS, as_index=False)
         .agg(avg_target=(target_col, "mean"))
     )
 
@@ -255,13 +257,10 @@ def create_historical_features(
         lambda x: x.shift(1).expanding().mean()
     ).reset_index(level=[0, 1, 2], drop=True)
 
-    # Merge back by date so each row only sees past info. season is part of the
-    # key (matching the groupby above): a bare (position_group, opponent,
-    # game_date) join can double-match rows across seasons that happen to
-    # share a calendar date (e.g. local CSVs with mismatched date parsing).
+    # Merge back on the groupby keys so each row only sees past info
     final_df = df.merge(
-        df_avg[["position_group", "opponent", "game_date", season_col, col_10, col_20, col_all]],
-        on=["position_group", "opponent", "game_date", season_col],
+        df_avg[OPP_POSITION_KEYS + [col_10, col_20, col_all]],
+        on=OPP_POSITION_KEYS,
         how="left",
     )
 
