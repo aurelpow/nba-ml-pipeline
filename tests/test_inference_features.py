@@ -256,6 +256,45 @@ class TestPredictorTonightFeatures(unittest.TestCase):
         self.assertEqual(len(predictions), 2)
         self.assertEqual(predictions["opponentId"].iloc[0], T3)
 
+    def test_legacy_season_encoder(self):
+        # Pre-game_type encoder: categorical_cols was ["is_home", "season",
+        # "position_group"], season = gameId[1:3] + 2000 (buggy game-type-like
+        # value, not a real season). It must still see that value, not the
+        # current real season (gameId[3:5] + 2000).
+        train_cats = pd.DataFrame(
+            {
+                "is_home": [True, False, True],
+                "season": [2002, 2002, 2004],
+                "position_group": ["G", "F", "C"],
+            }
+        )
+        encoder = OneHotEncoder(sparse_output=False, handle_unknown="ignore")
+        encoder.fit(train_cats)
+
+        data_map = {
+            BoxscoreFileName: _box(),
+            AdvancedBoxscoreFileName: _adv(),
+            PlayersFileName: _players(),
+            ScheduleFileName: _schedule(),
+            AvailabilityFileName: pd.DataFrame(),
+        }
+        model = _RecordingModel()
+        self.predictor.transform_data(data_map, model, encoder)
+
+        # TONIGHT_GAME "0022600110"[1:3] -> 02 -> legacy season 2002
+        X = model.X.iloc[0]
+        self.assertEqual(X["season_2002"], 1.0)
+        self.assertEqual(X["season_2004"], 0.0)
+
+    def test_persist_empty_predictions(self):
+        with patch("src.predictors.unified_predictor.save_predictions") as mock_save:
+            self.predictor.persist(
+                predictions_df=pd.DataFrame(),
+                availability_df=pd.DataFrame(),
+                games_played_df=pd.DataFrame(columns=["personId", "games_played"]),
+            )
+        mock_save.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

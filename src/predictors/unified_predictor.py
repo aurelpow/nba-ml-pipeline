@@ -39,6 +39,7 @@ from common.feature_engineering import (
     get_final_df,
     count_games_played,
 )
+from common.raw_columns import game_id_col, season_col
 
 logger = logging.getLogger(__name__)
 
@@ -279,9 +280,37 @@ class UnifiedPredictor(metaclass=SingletonMeta):
         )
 
         # Encode Categoricals with the training encoder (legacy artifacts
-        # without one fit a new encoder; columns are realigned to the model)
+        # without one fit a new encoder; columns are realigned to the model).
+        # categorical_cols must match what the artifact was actually trained
+        # on, not the current config: older artifacts one-hot encoded
+        # "season" instead of "game_type".
+        categorical_cols = self.categorical_cols
+        if encoder is not None:
+            categorical_cols = list(
+                getattr(encoder, "feature_names_in_", categorical_cols)
+            )
+        elif any(
+            str(name).startswith(f"{season_col}_")
+            for name in getattr(model, "feature_name_", [])
+        ):
+            categorical_cols = [
+                season_col if col == "game_type" else col
+                for col in categorical_cols
+            ]
+
+        if season_col in categorical_cols:
+            logger.warning(
+                "Legacy model artifact expects a 'season' categorical feature; "
+                "rebuilding it as the old gameId[1:3]+2000 value to match "
+                "training. Retrain this model to drop the fallback."
+            )
+            features_df = features_df.copy()
+            features_df[season_col] = (
+                features_df[game_id_col].astype(str).str[1:3].astype(int) + 2000
+            )
+
         encoded_df, encoded_feature_names, _ = encode_categorical_features(
-            df=features_df, categorical_cols=self.categorical_cols, encoder=encoder
+            df=features_df, categorical_cols=categorical_cols, encoder=encoder
         )
 
         # Get final predictions DataFrame
@@ -321,6 +350,10 @@ class UnifiedPredictor(metaclass=SingletonMeta):
             games_played_df: DataFrame with [personId, games_played] from boxscore.
         """
         logger.info(f"Persisting {self.target} predictions...")
+
+        if predictions_df.empty:
+            logger.warning("No predictions to persist: nothing was scheduled or playable.")
+            return
 
         # ── 1. Clip negative predictions ────────────────────────────────────
         predictions_df["Predictions"] = predictions_df["Predictions"].clip(lower=0)

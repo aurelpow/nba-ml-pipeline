@@ -6,6 +6,7 @@ from numpy.typing import NDArray
 from sklearn.preprocessing import OneHotEncoder
 from common.utils import parse_minutes
 from common.constants import MIN_MINUTES_PER36
+from common.raw_columns import game_id_col, season_col
 
 logger = logging.getLogger(__name__)
 
@@ -254,10 +255,13 @@ def create_historical_features(
         lambda x: x.shift(1).expanding().mean()
     ).reset_index(level=[0, 1, 2], drop=True)
 
-    # Merge back by date so each row only sees past info
+    # Merge back by date so each row only sees past info. season is part of the
+    # key (matching the groupby above): a bare (position_group, opponent,
+    # game_date) join can double-match rows across seasons that happen to
+    # share a calendar date (e.g. local CSVs with mismatched date parsing).
     final_df = df.merge(
-        df_avg[["position_group", "opponent", "game_date", col_10, col_20, col_all]],
-        on=["position_group", "opponent", "game_date"],
+        df_avg[["position_group", "opponent", "game_date", season_col, col_10, col_20, col_all]],
+        on=["position_group", "opponent", "game_date", season_col],
         how="left",
     )
 
