@@ -85,6 +85,50 @@ def export_tables(data_dir: str, project: str, dataset: str) -> None:
         logger.info(f"Exported {len(df):,} rows to {path}")
 
 
+def schedule_from_boxscores(box: pd.DataFrame) -> pd.DataFrame:
+    """Rebuild the schedule from the box scores. nba_schedule_df only holds the
+    current season (WRITE_TRUNCATE), so past seasons need this."""
+    sched = box[["gameId", "game_date", "home_team_id", "visitor_team_id"]].dropna()
+    sched = sched.drop_duplicates("gameId").rename(
+        columns={
+            "game_date": "gameDate",
+            "home_team_id": "homeTeam_teamId",
+            "visitor_team_id": "awayTeam_teamId",
+        }
+    )
+    sched[["homeTeam_teamId", "awayTeam_teamId"]] = sched[
+        ["homeTeam_teamId", "awayTeam_teamId"]
+    ].astype(int)
+    return sched.reset_index(drop=True)
+
+
+def rosters_for_day(
+    day_box: pd.DataFrame, players: pd.DataFrame, positions: pd.Series
+) -> pd.DataFrame:
+    """Rosters for one past night: the players who played that night, on the
+    team they played for. nba_players_df is a snapshot of today's rosters, so
+    traded or departed players would otherwise be predicted for the wrong game
+    or not at all. Only these players are scored, and their features still use
+    earlier games only.
+
+    Args:
+        day_box: That night's box score rows of players who played.
+        players: nba_players_df (roster positions).
+        positions: Fallback position per personId, from earlier box scores.
+
+    Returns:
+        pd.DataFrame: person_id, player_slug, team_id, position.
+    """
+    roster = day_box[["personId", "playerSlug", "teamId"]].drop_duplicates("personId")
+    roster = roster.rename(
+        columns={"personId": "person_id", "playerSlug": "player_slug", "teamId": "team_id"}
+    )
+    roster_pos = players.drop_duplicates("person_id").set_index("person_id")["position"]
+    roster["position"] = roster["person_id"].map(roster_pos)
+    roster["position"] = roster["position"].fillna(roster["person_id"].map(positions))
+    return roster.dropna(subset=["position"]).reset_index(drop=True)
+
+
 # ---------------------------------------------------------------------------
 # Run one code version
 # ---------------------------------------------------------------------------
@@ -187,6 +231,10 @@ def run_version(args: argparse.Namespace) -> None:
     if args.end:
         days = [d for d in days if d <= pd.Timestamp(args.end)]
 
+    schedule = schedule_from_boxscores(box)
+    played = box[box["minutes"].apply(parse_minutes) > 0]
+    played_dates = pd.to_datetime(played["game_date"]).dt.normalize()
+
     scored: List[pd.DataFrame] = []
     for i, day in enumerate(days):
         if args.retrain_every and i and i % args.retrain_every == 0:
@@ -200,11 +248,18 @@ def run_version(args: argparse.Namespace) -> None:
             date=day_str,
             model_path=model_dir,
         )
+        # Fallback roster position: the player's most common starting position
+        earlier = played[(played_dates < day) & played["position"].notna()]
+        positions = earlier.groupby("personId")["position"].agg(
+            lambda x: x.mode().iloc[0]
+        )
         data_map = {
             BoxscoreFileName: box.copy(),  # the predictor keeps dates < day
             AdvancedBoxscoreFileName: adv.copy(),
-            PlayersFileName: tables["nba_players_df"].copy(),
-            ScheduleFileName: tables["nba_schedule_df"].copy(),
+            PlayersFileName: rosters_for_day(
+                played[played_dates == day], tables["nba_players_df"], positions
+            ),
+            ScheduleFileName: schedule.copy(),
             # Availability is a snapshot of today: not usable for past days
             AvailabilityFileName: pd.DataFrame(),
         }
