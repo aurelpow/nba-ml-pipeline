@@ -107,7 +107,7 @@ python main.py -p get_predictions_fantasy_points -d "2025-04-13" -m "ml_dev/mode
 - `Predictions`: Numeric prediction value
 - Other columns: gameId, gameDate, teamId, opponentId, personId, player_slug
 
-Artifacts trained before v0.7 still load, but they were trained on different features (`season` instead of `game_type`, no `games_into_season`, DNP rows, alpha 0.75): retrain before predicting with the new code.
+Artifacts trained before v0.7 used different features (`season` instead of `game_type`, no `games_into_season`, DNP rows, alpha 0.75). Prediction refuses an artifact that one-hot encoded `season` and asks to retrain it (C073); the daily job retrains before predicting, so this only affects manual runs with an old model file.
 
 ## 🧪 Backtest
 
@@ -119,6 +119,22 @@ python scripts/backtest_fantasy.py run --label new
 python scripts/backtest_fantasy.py run --label old --code-root /path/to/other/checkout
 python scripts/backtest_fantasy.py compare --labels old new
 ```
+
+Useful `run` options: `--start` / `--end` (predicted days), `--retrain-every N` (retrain every N game days), `--train-from` (limit the training history), `--tune` (tune the first training; the later retrains reuse those params, like the daily job). Past seasons can be replayed: the schedule and rosters are rebuilt from the boxscores. Outputs go to `ml_dev/backtests/` (gitignored); record the results below.
+
+### Results
+
+Exported data of 2026-12-07 (boxscores from 2024-25), default hyperparameters, retrain every 7 game days, players who played only, confidence tiers with `play_probability` = 0.97. "Old" is `dev` before the fixes (C060, `01443d1`), "new" is C061–C075.
+
+| Period | Nights | Version | MAE | Bias (actual − pred) | Within ±10 | Spearman / night | Top-10 overlap / night |
+|---|---:|---|---:|---:|---:|---:|---:|
+| 2025-26 regular season (2025-10-21 → 2026-04-12) | 164 | old | 11.37 | −7.64 | 47.5 % | 0.597 | 0.417 |
+| | | **new** | **8.46** | +0.94 | 67.7 % | 0.631 | 0.425 |
+| 2026-27 (2026-10-23 → 2026-12-06) | 43 | old | 12.18 | −9.18 | 42.5 % | 0.590 | 0.437 |
+| | | **new** | **8.25** | +0.39 | 68.7 % | 0.634 | 0.454 |
+| | | new, trained on 2026-27 only | 8.31 | +0.31 | 68.5 % | 0.631 | 0.451 |
+
+25,812 and 7,025 scored player-games. The new code is better in every confidence tier. Training on all seasons beats the current season alone, so the trainer keeps the full history.
 
 ## 📊 EDA & Analysis
 
