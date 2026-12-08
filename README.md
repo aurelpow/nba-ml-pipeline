@@ -109,7 +109,7 @@ Two Cloud Run jobs: `nba-training-prod`, built from `master` and run daily by Cl
 | [ml_dev/notebooks/](ml_dev/notebooks/) | exploration notebooks |
 | [tests/](tests/) | unit tests |
 
-More detail in [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md) and [docs/TRAINING_GUIDE.md](docs/TRAINING_GUIDE.md).
+Training details: [docs/TRAINING_GUIDE.md](docs/TRAINING_GUIDE.md).
 
 ## Author and license
 
