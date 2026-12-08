@@ -61,14 +61,17 @@ logger = logging.getLogger("backtest_fantasy")
 
 
 def read_table(data_dir: str, name: str) -> pd.DataFrame:
-    """Read an exported table; gameId is a zero-padded string like in BigQuery
-    (older local CSVs stored it as an 8-digit integer)."""
+    """Read an exported table with the values BigQuery returns: gameId is a
+    zero-padded string (older local CSVs stored it as an 8-digit integer) and
+    the boxscore slot of bench players is "" (read_csv would give NaN)."""
     path = os.path.join(data_dir, f"{name}.csv")
     if not os.path.exists(path):
         return pd.DataFrame()
     df = pd.read_csv(path, low_memory=False, dtype={"gameId": str})
     if "gameId" in df.columns:
         df["gameId"] = df["gameId"].str.zfill(10)
+    if name == "nba_boxscore_basic" and "position" in df.columns:
+        df["position"] = df["position"].fillna("")
     return df
 
 

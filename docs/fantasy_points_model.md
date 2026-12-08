@@ -124,7 +124,7 @@ Useful `run` options: `--start` / `--end` (predicted days), `--retrain-every N` 
 
 ### Results
 
-Exported data of 2026-12-07 (boxscores from 2024-25), default hyperparameters, retrain every 7 game days, players who played only, confidence tiers with `play_probability` = 0.97. "Old" is `dev` before the fixes (C060, `01443d1`), "new" is C061–C075.
+Exported data of 2026-12-07 (boxscores from 2024-25), default hyperparameters, retrain every 7 game days, players who played only, confidence tiers with `play_probability` = 0.97. "Old" is `dev` before the fixes (C060, `01443d1`), "new" is C061–C074. These runs read the boxscore slot of bench players as NaN (local CSV); see the follow-ups below for the BigQuery value.
 
 | Period | Nights | Version | MAE | Bias (actual − pred) | Within ±10 | Spearman / night | Top-10 overlap / night |
 |---|---:|---|---:|---:|---:|---:|---:|
@@ -135,6 +135,23 @@ Exported data of 2026-12-07 (boxscores from 2024-25), default hyperparameters, r
 | | | new, trained on 2026-27 only | 8.31 | +0.31 | 68.5 % | 0.631 | 0.451 |
 
 25,812 and 7,025 scored player-games. The new code is better in every confidence tier. Training on all seasons beats the current season alone, so the trainer keeps the full history.
+
+#### Follow-ups: bench slots, position groups, tuning
+
+Same data and settings. Since C079 the backtest reads the bench slot as `""`, the value BigQuery returns.
+
+| Period | Version | MAE | Bias (actual − pred) | Within ±10 | Spearman / night | Top-10 overlap / night |
+|---|---|---:|---:|---:|---:|---:|
+| 2025-26 | new (bench slot NaN) | 8.46 | +0.94 | 67.7 % | 0.631 | 0.425 |
+| | listed position groups (C077) | 8.47 | +0.90 | 67.6 % | 0.631 | 0.425 |
+| | new + tuning | 8.45 | +0.98 | 67.8 % | 0.633 | 0.429 |
+| 2026-27 | new (bench slot NaN) | 8.25 | +0.39 | 68.7 % | 0.634 | 0.453 |
+| | new, bench slot `""` as in production | 9.40 | −2.89 | 58.4 % | 0.592 | 0.447 |
+| | listed position groups (C077) | 8.27 | +0.30 | 68.5 % | 0.634 | 0.458 |
+| | new + tuning | 8.26 | +0.37 | 68.8 % | 0.633 | 0.453 |
+
+- **Bench slot.** Before C077, the `""` slot of bench players became a position group of its own, and their games went into the opponent / position averages. On BigQuery data this costs about 1.1 MAE and a −2.9 bias, so production was worse than the "new" rows above. With the listed position groups, the result is the same whether the slot is `""` or NaN.
+- **Tuning.** The first training is tuned (20 iterations × 3 folds, about 11 minutes) and the weekly retrains reuse those params, like the daily job. The gain is at most 0.02 MAE, within noise. `DEFAULT_PARAMS` are as good, so weekly tuning is not needed. Tuning picked `max_depth` 5, `num_leaves` 31, `learning_rate` 0.01, `n_estimators` 800, `min_child_samples` 40, `colsample_bytree` 0.5, `reg_alpha` 0.5, `reg_lambda` 1.0 on both seasons. Its `subsample` has no effect without `subsample_freq`.
 
 ## 📊 EDA & Analysis
 
