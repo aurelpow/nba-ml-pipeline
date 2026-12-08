@@ -13,21 +13,17 @@ from common.utils import build_proxy_url, call_nba_api_with_retry
 
 
 class AdvancedBoxscoreGames(metaclass=SingletonMeta):
-    """
-    A class to fetch and NBA advanced boxscore data for all games in a specific season.
-    """
+    """Collect the advanced box scores of a season."""
 
     def __init__(self, current_season: str, 
                  save_mode: str, 
                  proxy_user: str | None = None, 
                  proxy_pass: str | None = None) -> None:
-        """
-        Initialize the AdvancedBoxscoreGames class with the current season and season type.
-            Args:
-                current_season (str): The current season in the format "YYYY-YY".
-                save_mode (str): The mode to save data, either 'local' or 'bq' (google bigquery). 
-                proxy_user (str | None, optional): Proxy username if needed. Defaults to None.
-                proxy_pass (str | None, optional): Proxy password if needed. Defaults to None.
+        """Args:
+            current_season (str): Season, e.g. "2026-27".
+            save_mode (str): 'local' or 'bq'.
+            proxy_user (str, optional): Proxy user name.
+            proxy_pass (str, optional): Proxy password.
         """
         print(f"Initializing AdvancedBoxscoreGames with season: {current_season}")
         self.current_season: str = current_season
@@ -37,13 +33,10 @@ class AdvancedBoxscoreGames(metaclass=SingletonMeta):
         print(f"[PROXY] advanced_boxscore → {'enabled' if self.proxy else 'disabled (no creds)'}")
 
     def get_schedule(self) -> pd.DataFrame:
-        """
-        Fetch and process NBA schedule for self.current_season_year.
-        Only regular season & playoffs are returned.
-        Args:
-            None
+        """Schedule of the season: regular season and playoff games only.
+
         Returns:
-            pd.DataFrame: Processed schedule data
+            pd.DataFrame: The schedule.
         """
         # Load the full schedule from our schedule dataframe
         schedule_df: pd.DataFrame = load_data(ScheduleFileName, mode=self.SAVE_MODE)
@@ -90,15 +83,10 @@ class AdvancedBoxscoreGames(metaclass=SingletonMeta):
 
     @staticmethod
     def fetch_boxscore(game_id: str, proxy_arg) -> pd.DataFrame:
-        """
-        Helper function to fetch a single game's boxscore.
-        
-        Args:
-            game_id (str): The game ID.
-            proxy_arg (str): The proxy string.
-            
+        """Fetch the box score of one game.
+
         Returns:
-            pd.DataFrame: The boxscore DataFrame for the game or an empty DataFrame on error.
+            pd.DataFrame: The box score, empty on error.
         """
         try:
             boxscore: pd.DataFrame = call_nba_api_with_retry(
@@ -115,13 +103,13 @@ class AdvancedBoxscoreGames(metaclass=SingletonMeta):
             return pd.DataFrame()
 
     def get_boxscore_data(self, schedule_df: pd.DataFrame) -> pd.DataFrame:
-        """
-        Retrieves Advanced boxscore data for new game IDs.
-        Compares against data already persisted to avoid re-fetching.
+        """Fetch the advanced box scores of the games not saved yet.
+
         Args:
-            schedule_df (pd.DataFrame): The schedule DataFrame with game IDs.     
+            schedule_df (pd.DataFrame): Output of get_schedule.
+
         Returns:
-            pd.DataFrame: A DataFrame with the updated boxscore data.
+            pd.DataFrame: The box scores, with the new games.
         """
         # Load existing data if available
         existing_df: pd.DataFrame = load_data(AdvancedBoxscoreFileName, mode=self.SAVE_MODE)
@@ -238,9 +226,7 @@ class AdvancedBoxscoreGames(metaclass=SingletonMeta):
             return new_boxscores_df[final_columns]
       
     def run(self):
-        """
-        Run the BoxscoreGames process.
-        """
+        """Collect and save the advanced box scores."""
         # Gest the schedule data
         schedule_df_current_season: pd.DataFrame = self.get_schedule()
         

@@ -1,6 +1,4 @@
-"""
-This module contains common utility functions for NBA data processing.
-"""
+"""Helpers: NBA API calls with retries and proxy, minutes parsing."""
 
 import time
 import logging
@@ -20,10 +18,7 @@ _RETRY_STATUS = frozenset([500, 502, 503, 504, 522, 524])
 
 
 def build_proxy_url(proxy_user: str, proxy_pass: str) -> str | None:
-    """
-    Build a URL-encoded proxy string from credentials.
-    Returns None when either credential is missing.
-    """
+    """Proxy URL from the credentials, None if one is missing."""
     if not proxy_user or not proxy_pass:
         return None
     return (
@@ -32,11 +27,8 @@ def build_proxy_url(proxy_user: str, proxy_pass: str) -> str | None:
 
 
 def get_retry_session(proxy_url: str | None = None) -> requests.Session:
-    """
-    Return a requests.Session pre-configured with:
-    - exponential backoff retry (3 attempts, 2-4-8 s)
-    - retries on 5xx / 522 / 524 status codes
-    - optional proxy routing
+    """requests session with retries (3 attempts, 2-4-8 s backoff, on 5xx, 522
+    and 524) and the optional proxy.
     """
     session = requests.Session()
     retry = Retry(
@@ -57,15 +49,12 @@ def get_retry_session(proxy_url: str | None = None) -> requests.Session:
 def call_nba_api_with_retry(
     fn, *args, max_retries: int = 3, backoff: float = 2.0, **kwargs
 ):
-    """
-    Call any zero-argument callable (or callable fn(*args, **kwargs)) that
-    wraps an nba_api endpoint, retrying on transient ProxyError / timeout.
+    """Call fn, a function wrapping an nba_api endpoint, and retry on proxy errors
+    and timeouts.
 
-    Usage:
         df = call_nba_api_with_retry(
-                lambda: SomeEndpoint(param=value, proxy=proxy_url, timeout=60)
-                        .get_data_frames()[0]
-             )
+            lambda: SomeEndpoint(param=value, proxy=proxy_url, timeout=60).get_data_frames()[0]
+        )
     """
     last_exc: Exception | None = None
     for attempt in range(1, max_retries + 1):
@@ -106,12 +95,13 @@ def call_nba_api_with_retry(
 
 # Function to extract season from game_id
 def extract_season(game_id):
-    """
-    Extract the season year from a given game_id.
+    """Season of a game id, e.g. 2023 for the 2023-24 season.
+
     Args:
-        game_id (str or int): The game ID from which to extract the season.
-        Returns:
-        int: The extracted season year (e.g., 2023 for the 2023-24 season).
+        game_id (str or int): Game id.
+
+    Returns:
+        int: Season.
     """
     try:
         if pd.isnull(game_id):
@@ -129,12 +119,13 @@ def extract_season(game_id):
 
 # Function to transform minutes from string to float
 def parse_minutes(val):
-    """
-    Convert 'MM:SS' or 'H:MM:SS' to minutes (float).
+    """Convert 'MM:SS' or 'H:MM:SS' to minutes. Empty or missing values give 0.
+
     Args:
-        val (str or float): The minutes string or numeric value.
-        Returns:
-            float: The total minutes as a float.
+        val (str or float): Minutes.
+
+    Returns:
+        float: Minutes.
     """
     if pd.isna(val) or val == "":
         return 0.0

@@ -1,16 +1,7 @@
-"""
-Injury Report Collector
+"""Collect the official NBA injury report (PDF) of a date.
 
-Fetches the latest NBA official injury/availability PDF report,
-parses it into a structured DataFrame, and persists it to storage.
-
-Output schema:
-    report_date   : str  (MM/DD/YYYY)
-    matchup       : str  (e.g. "MIL@BOS")
-    team          : str  (full CamelCase team name, e.g. "MilwaukeeBucks")
-    player_name   : str  (Lastname,Firstname)
-    status        : str  (Out | Doubtful | Questionable | Probable | Available)
-    reason        : str  (free-text injury description)
+Saved columns: report_date (MM/DD/YYYY), matchup ("MIL@BOS"), team
+("MilwaukeeBucks"), player_name ("Lastname,Firstname"), status, reason.
 """
 
 import re
@@ -51,13 +42,10 @@ _PDF_BASE_URL = (
 
 
 class InjuryReportCollector(metaclass=SingletonMeta):
-    """
-    Fetches and parses the official NBA injury report PDF for a given date,
-    then persists the raw structured records to storage.
+    """Download the official injury report PDF of a date, parse it and save it.
 
     Args:
-        report_date (str | None): ISO date string "YYYY-MM-DD".
-            Defaults to today (UTC).
+        report_date (str | None): YYYY-MM-DD, today (UTC) by default.
         save_mode (str): "local" or "bq".
     """
 
@@ -79,9 +67,8 @@ class InjuryReportCollector(metaclass=SingletonMeta):
     # ------------------------------------------------------------------
 
     def _resolve_pdf_url(self) -> str:
-        """
-        Try each candidate hour and return the last URL that returned HTTP 200.
-        The NBA typically publishes one report per day but updates it during the day.
+        """URL of the day's latest report: the last hour whose PDF exists. The NBA
+        updates the report during the day.
         """
         date_str = self.report_date.strftime("%Y-%m-%d")
         last_valid: str | None = None
@@ -110,16 +97,12 @@ class InjuryReportCollector(metaclass=SingletonMeta):
     # ------------------------------------------------------------------
 
     def _parse_pdf(self, pdf_url: str) -> pd.DataFrame:
-        """Download and parse the PDF into a list of injury records.
+        """Download the PDF and parse it into records.
 
-        Real NBA injury-report PDFs have an unusual flat-text structure:
-        - Date, time, matchup, team name, player name, status, and reason can
-          all appear on a single line.
-        - Team names are CamelCase with no spaces (e.g. "MilwaukeeBucks").
-        - Multi-line injury reasons are very common.
-        - Page headers ("Injury Report: …") and footers ("Page1of11") must be
-          stripped before any other processing.
-        - Teams that haven't filed appear as "TeamName NOTYETSUBMITTED".
+        The text is flat: date, time, matchup, team, player, status and reason can
+        share a line, team names have no spaces ("MilwaukeeBucks"), reasons often
+        span several lines, and teams that have not filed show "NOTYETSUBMITTED".
+        Page headers and footers are removed first.
         """
         response = requests.get(pdf_url, timeout=30)
         response.raise_for_status()
@@ -168,9 +151,7 @@ class InjuryReportCollector(metaclass=SingletonMeta):
             return bool(player_pat.match(token))
 
         def _looks_like_team_token(token: str) -> bool:
-            """True for mixed-case team name tokens (alphanumeric, length > 5, mixed case).
-            Handles teams with digits in the name e.g. 'Philadelphia76ers'.
-            """
+            """True for a team name token, e.g. 'Philadelphia76ers'."""
             return (
                 bool(re.match(r"^[A-Za-z0-9]+$", token))
                 and len(token) > 5
@@ -179,12 +160,9 @@ class InjuryReportCollector(metaclass=SingletonMeta):
             )
 
         def _is_team_line_start(parts: list[str]) -> bool:
-            """
-            A line starts with a team token if:
-              - parts[0] looks like a team token, AND
-              - parts[1] is a player token OR 'NOTYETSUBMITTED'
-            This lookahead prevents single-word reasons ('Management') from
-            being mistaken for team names.
+            """True if a line starts with a team: a team token followed by a player or
+            NOTYETSUBMITTED. The check on the next token keeps one-word reasons
+            ("Management") from being read as teams.
             """
             if len(parts) < 2:
                 return False
@@ -193,9 +171,7 @@ class InjuryReportCollector(metaclass=SingletonMeta):
             return _is_player(parts[1]) or parts[1] == "NOTYETSUBMITTED"
 
         def _consume_matchup_line(parts: list[str], matchup: str) -> None:
-            """
-            After extracting the matchup token from *parts*, pull out the
-            optional CamelCase team and optional player+status+reason that
+            """After the matchup, read the team and the player, status and reason that
             may follow on the same line.
             """
             nonlocal current_matchup, current_team, current_record
@@ -350,7 +326,7 @@ class InjuryReportCollector(metaclass=SingletonMeta):
         )
 
     def run(self) -> pd.DataFrame:
-        """Fetch → parse → persist. Returns the raw injury report DataFrame."""
+        """Download, parse and save the report. Returns it as a DataFrame."""
         logger.info(f"Fetching injury report for {self.report_date} …")
         pdf_url = self._resolve_pdf_url()
         logger.info(f"Latest PDF URL: {pdf_url}")

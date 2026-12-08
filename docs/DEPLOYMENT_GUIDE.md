@@ -1,274 +1,96 @@
-# 🚀 Deployment Guide
+# Cloud deployment
 
-This guide explains how to deploy your Docker image to Google Cloud Artifact Registry for different environments.
+The pipeline runs as Cloud Run jobs in the GCP project `ml-nba-project` (region `us-central1`). The infrastructure is in Terraform ([infra/README.md](../infra/README.md)); CI/CD is a local Jenkins ([JENKINS_SETUP.md](JENKINS_SETUP.md)).
 
-## 📁 Available Scripts
-
-- `scripts/deploy_develop.sh` - Deploy to **develop** environment
-- `scripts/deploy_production.sh` - Deploy to **production** environment
-
-## 🔧 Environment Setup
-
-Jenkins deploys `master` to **production** and `dev`, `hotfix-*` and `feature/*` to **develop** (see [JENKINS_SETUP.md](JENKINS_SETUP.md)). The two environments are isolated in BigQuery, GCS and IAM. The infrastructure is managed with Terraform in [infra/](../infra/README.md).
+## Environments
 
 | | Development | Production |
 |---|---|---|
 | Branches | `dev`, `hotfix-*`, `feature/*` | `master` |
 | Image tag | `develop` | `latest` |
-| Cloud Run jobs | `nba-training-develop`, `nba-post-evaluation-develop` | `nba-training-prod` (daily scheduler `nba-ml-daily`) |
+| Cloud Run jobs | `nba-training-develop`, `nba-post-evaluation-develop` | `nba-training-prod` |
+| Schedule | none | `nba-ml-daily`, 09:00 Europe/Madrid |
 | `ENV` | `dev` | `prod` |
 | Service account | `nba-pipeline-dev` | `nba-pipeline-prod` |
 | Raw tables read from | `nba_dataset` (read-only) | `nba_dataset` |
 | Outputs written to | `nba_dataset_dev` | `nba_dataset` |
-| Models | `gs://<MODEL_BUCKET_DEV>/models_trained` | `PROD_MODEL_PATH` (`gs://<MODEL_BUCKET_PROD>/models_trained`) |
+| Models | `gs://ml-nba-project-models-dev/models_trained` | `gs://ml-nba-project-models-prod/models_trained` |
 
-### How the code picks its environment
+Each job runs [scripts/run_all.sh](../scripts/run_all.sh) and trains both targets. Models are saved as `points_model.pkl` and `fantasy_points_model.pkl`; the buckets keep 30 previous versions of each.
 
-[common/config.py](../common/config.py) reads these variables. Their defaults are prod-safe, so a run that sets nothing behaves like production:
+[common/config.py](../common/config.py) picks the environment from these variables. The defaults are the production values:
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `ENV` | `prod` | `prod` or `dev`; anything else fails at startup |
-| `GCP_PROJECT_ID` | `ml-nba-project` | Project of the datasets |
-| `BQ_SOURCE_DATASET` | `nba_dataset` | Raw tables (boxscores, players, schedule, injuries, availability, …) |
-| `BQ_OUTPUT_DATASET` | `nba_dataset` | Predictions, training metrics, model evaluation (+ detail) |
-| `MODEL_BUCKET` | — | This environment's model bucket; in dev, models can only be written there |
-| `ALLOW_DEV_RAW_WRITES` | `false` | In dev, let the collectors run and write raw tables to `BQ_OUTPUT_DATASET` |
+| `GCP_PROJECT_ID` | `ml-nba-project` | project of the datasets |
+| `BQ_SOURCE_DATASET` | `nba_dataset` | raw tables (box scores, players, schedule, injuries...) |
+| `BQ_OUTPUT_DATASET` | `nba_dataset` | predictions, training metrics, evaluations |
+| `MODEL_BUCKET` | | in dev, the only bucket models can be written to |
+| `ALLOW_DEV_RAW_WRITES` | `false` | in dev, run the collectors and write the raw tables to `BQ_OUTPUT_DATASET` |
 
-In `ENV=dev`:
-- Raw tables are read from `BQ_SOURCE_DATASET`, while outputs are read and written in `BQ_OUTPUT_DATASET`.
-- Any write that would land in `BQ_SOURCE_DATASET` raises `DevWriteError`, and so does `ENV=dev` with the default output dataset.
-- The data collectors and `compute_availability` are skipped (`⏭️ Skipping …`), so `run_all.sh` works unchanged.
+With `ENV=dev`, the collectors are skipped and any write to the source dataset fails with `DevWriteError`. Output rows get an `environment` column (`prod` or `dev`). `python main.py -p show_config -sm bq`, the first step of `run_all.sh`, prints where each table is read and written.
 
-Every row written to an output table gets `environment = 'prod' | 'dev'`. `python main.py -p show_config -sm bq` prints where every table is read from and written to; `run_all.sh` runs it first.
+## Configuration file
 
----
-
-## 🛠️ Prerequisites
-
-1. **Google Cloud SDK** installed and authenticated
-   ```bash
-   gcloud auth login
-   gcloud config set project "${PROJECT_ID}"
-   ```
-
-2. **Git repository** configured
-   ```bash
-   git remote -v  # Verify origin points to your GitHub repo
-   ```
-
-3. **Permissions** in GCP project:
-   - Artifact Registry Writer
-   - Cloud Build Editor
-   - Storage Admin
-
----
-
-## 🚀 Deployment Steps
-
-### Deploy to Develop
-
-1. Navigate to project directory:
-   ```bash
-   cd ~/nba_project_ML
-   ```
-
-2. Make script executable (first time only):
-   ```bash
-   chmod +x scripts/deploy_develop.sh
-   ```
-
-3. Run deployment:
-   ```bash
-   ./scripts/deploy_develop.sh
-   ```
-
-**What happens:**
-- ✅ Syncs code from `origin/feature/fantsay-points-prediction`
-- ✅ Builds Docker image
-- ✅ Pushes to Artifact Registry with `develop` tag
-- ✅ Image URI: `us-central1-docker.pkg.dev/ml-nba-project/nba-docker-repo/nba_project:develop`
-
-### Deploy to Production
-
-1. Navigate to project directory:
-   ```bash
-   cd ~/nba_project_ML
-   ```
-
-2. Make script executable (first time only):
-   ```bash
-   chmod +x scripts/deploy_production.sh
-   ```
-
-3. Run deployment:
-   ```bash
-   ./scripts/deploy_production.sh
-   ```
-
-**What happens:**
-- ⚠️ Prompts for confirmation (production deployment)
-- ✅ Syncs code from `origin/main`
-- ✅ Builds Docker image
-- ✅ Pushes to Artifact Registry with `latest` tag
-- ✅ Image URI: `us-central1-docker.pkg.dev/ml-nba-project/nba-docker-repo/nba_project:latest`
-
----
-
-## 📊 Verify Deployment
-
-### List all images in repository:
-```bash
-gcloud artifacts docker images list \
-  us-central1-docker.pkg.dev/ml-nba-project/nba-docker-repo \
-  --filter='package=nba_project'
-```
-
-### Describe specific image:
-```bash
-# Develop image
-gcloud artifacts docker images describe \
-  us-central1-docker.pkg.dev/ml-nba-project/nba-docker-repo/nba_project:develop
-
-# Production image
-gcloud artifacts docker images describe \
-  us-central1-docker.pkg.dev/ml-nba-project/nba-docker-repo/nba_project:latest
-```
-
-### Pull image locally for testing:
-```bash
-# Pull develop image
-docker pull us-central1-docker.pkg.dev/ml-nba-project/nba-docker-repo/nba_project:develop
-
-# Run locally
-docker run --rm \
-  -e PROCESS=train \
-  -e TARGET=fantasy_points \
-  us-central1-docker.pkg.dev/ml-nba-project/nba-docker-repo/nba_project:develop
-```
-
----
-
-## 🔄 Typical Workflow
-
-### Feature Development Cycle
-
-1. **Develop feature** on feature branch
-   ```bash
-   git checkout feature/fantsay-points-prediction
-   # Make changes, commit, push
-   ```
-
-2. **Deploy to develop**
-   ```bash
-   ./scripts/deploy_develop.sh
-   ```
-
-3. **Test in develop environment**
-   - Run Cloud Run jobs with `:develop` tag
-   - Verify functionality
-   - Check logs and metrics
-
-4. **Merge to main** when ready
-   ```bash
-   git checkout main
-   git merge feature/fantsay-points-prediction
-   git push origin main
-   ```
-
-5. **Deploy to production**
-   ```bash
-   ./scripts/deploy_production.sh
-   ```
-
----
-
-## 🏷️ Tagging Strategy
-
-| Environment | Git Branch | Image Tag | Use Case |
-|-------------|------------|-----------|----------|
-| **Develop** | `feature/*` | `develop` | Testing features before merge |
-| **Production** | `main` | `latest` | Live production workloads |
-
----
-
-## 🐛 Troubleshooting
-
-### Authentication Issues
-```bash
-# Re-authenticate
-gcloud auth login
-gcloud auth configure-docker us-central1-docker.pkg.dev
-```
-
-### Build Timeout
-```bash
-# Increase timeout in script (default: 20m)
-gcloud builds submit --timeout=30m ...
-```
-
-### Permission Denied
-```bash
-# Check your roles
-gcloud projects get-iam-policy ml-nba-project \
-  --flatten="bindings[].members" \
-  --filter="bindings.members:user:YOUR_EMAIL"
-```
-
-### Git Sync Issues
-```bash
-# Force clean reset
-cd ~/nba_project_ML
-git fetch origin
-git reset --hard origin/feature/fantsay-points-prediction
-git clean -fdx
-```
-
----
-
-## 📝 Manual Deployment (Alternative)
-
-If you prefer to run commands manually:
+The scripts read `scripts/gcp_config.sh` (gitignored). Create it from the example, or with the wizard:
 
 ```bash
-# 1. Navigate and sync
-cd ~/nba_project_ML
-git fetch origin
-git reset --hard origin/feature/fantsay-points-prediction
-
-# 2. Set variables
-export PROJECT_ID="ml-nba-project"
-export REGION="us-central1"
-export REPO="nba-docker-repo"
-export IMAGE="nba_project"
-export IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/${IMAGE}"
-
-# 3. Authenticate
-gcloud auth configure-docker "${REGION}-docker.pkg.dev"
-
-# 4. Build and push (develop)
-gcloud builds submit --tag "${IMAGE_URI}:develop" --project "${PROJECT_ID}"
-
-# OR for production
-gcloud builds submit --tag "${IMAGE_URI}:latest" --project "${PROJECT_ID}"
+cp scripts/gcp_config.sh.example scripts/gcp_config.sh   # then fill in the REPLACE values
+./scripts/setup_gcp_config.sh                            # or answer the prompts
+source scripts/gcp_config.sh --show                      # check the values
 ```
 
----
+Jenkins uses its own copy, stored in the credential `gcp-config-sh`: upload it again after every change. The job variables are set by Terraform and again by the `create_*` scripts on each deploy, so change a value in both places.
 
-## 🎯 Next Steps After Deployment
+## Deploying
 
-1. **Update Cloud Run job** to use new image tag
-2. **Run integration tests** in target environment
-3. **Monitor logs** for any issues
-4. **Update documentation** if needed
+Jenkins deploys on every push: it runs the tests, builds the image with Cloud Build, updates the job and runs it once. To do the same by hand:
 
----
+```bash
+./scripts/deploy_develop.sh                 # build and push the :develop image
+./scripts/create_cloud_run_job_develop.sh   # create or update nba-training-develop; optional argument: true to tune
+./scripts/run_cloud_job_develop.sh          # run it and print the logs
+```
 
-## 📚 Related Documentation
+Production uses the `_production` scripts; `run_cloud_job_production.sh` asks for confirmation. Outside Jenkins, `deploy_*.sh` first runs `git reset --hard origin/<DEV_BRANCH or PROD_BRANCH>` in `PROJECT_DIR`, so commit your work before using them.
 
-- [infra/README.md](../infra/README.md): Terraform, resource ownership, rollout and model migration
-- [CLOUD_JOBS_GUIDE.md](CLOUD_JOBS_GUIDE.md): Cloud Run jobs and their env vars
+Other scripts:
 
-- [Google Cloud Artifact Registry](https://cloud.google.com/artifact-registry/docs)
-- [Google Cloud Build](https://cloud.google.com/build/docs)
-- [Docker Best Practices](https://docs.docker.com/develop/dev-best-practices/)
+| Script | Use |
+|---|---|
+| `create_post_evaluation_job_develop.sh`, `run_post_evaluation_job_develop.sh <date>` | run only the evaluation of a date in dev |
+| `run_historic_ttfl_max_once.sh` | rebuild `nba_historic_ttfl_max` once (creates, runs and deletes its own job) |
+| `backtest_fantasy.py` | local backtest, see [fantasy_points_model.md](fantasy_points_model.md#backtest) |
+
+To change a job variable without deploying (the next deploy sets it back from `gcp_config.sh`):
+
+```bash
+gcloud run jobs update nba-training-develop --region us-central1 --update-env-vars TUNE_PARAMS=true
+```
+
+Use `--update-env-vars`: `--set-env-vars` removes every variable not listed.
+
+## New season
+
+1. Set `SEASON` in `scripts/gcp_config.sh` and in the templates (`gcp_config.sh.example`, `setup_gcp_config.sh`), then upload the file to Jenkins again.
+2. Deploy, or run `gcloud run jobs update <job> --update-env-vars SEASON=...` for an immediate change.
+3. Run the develop job and check that the log shows `N game(s) scheduled`.
+
+## Troubleshooting
+
+```bash
+# Logs of a job
+gcloud logging read 'resource.type=cloud_run_job AND resource.labels.job_name=nba-training-prod' --limit 100 --format 'value(textPayload)'
+
+# Variables of a job
+gcloud run jobs describe nba-training-develop --region us-central1 --format 'value(template.template.containers[0].env)'
+
+# Models
+gcloud storage ls -l gs://ml-nba-project-models-prod/models_trained/
+```
+
+- `run_cloud_job_*.sh` can print the logs of an older execution; the pass / fail result is right.
+- `ENV=dev: refusing to write ...` (`DevWriteError`): a dev run tried to write to the source dataset or outside `MODEL_BUCKET`. Check `BQ_OUTPUT_DATASET`, `MODEL_BUCKET` and `MODEL_PATH` on the job.
+- `407 Proxy Authentication Required`: the proxy credentials (secrets `nba-proxy-user`, `nba-proxy-pass`) are wrong or the plan is used up. Jobs read the latest secret version, so a new version works on the next run.
+- Permission errors in Jenkins builds: see [JENKINS_SETUP.md](JENKINS_SETUP.md).

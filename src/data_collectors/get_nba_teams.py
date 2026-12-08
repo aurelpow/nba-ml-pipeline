@@ -4,15 +4,11 @@ from common.io_utils import  TeamsFileName, save_database
 from common.singleton_meta import SingletonMeta
 
 class NbaTeamsData(metaclass=SingletonMeta):
-    """
-    A class to fetch and update NBA teams data.
-    """
+    """Collect the teams."""
 
     def __init__(self, save_mode: str)->None:
-        """
-        Initialize the NBA teams data object.
-        Args:
-            save_mode (str): Where to save the output ('bq' or 'local')
+        """Args:
+            save_mode (str): 'local' or 'bq'.
         """
         self.SAVE_MODE: str = save_mode
 
@@ -32,9 +28,7 @@ class NbaTeamsData(metaclass=SingletonMeta):
         return teams_df
 
     def run(self)->None:
-        """
-        Run the process to fetch and update NBA teams data.
-        """
+        """Collect and save the teams."""
         try:
             nba_teams_df: pd.DataFrame = self.get_nba_teams()
             if nba_teams_df is not None and not nba_teams_df.empty:

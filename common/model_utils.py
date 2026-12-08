@@ -16,92 +16,58 @@ from sklearn.preprocessing import OneHotEncoder
 
 from common.config import DevWriteError, get_config
 from common.io_utils import _parse_gcs_uri
+from common.constants import TEST_SPLIT_GAME_DATES
 
 logger = logging.getLogger(__name__)
 
-def find_best_split(df: pd.DataFrame, target: str, 
-                    feature_cols: List[str], 
-                    test_sizes: List[float] = [0.15, 0.20, 0.25]) -> Dict[str, Any]:
-    """
-    Find optimal train/test split based on time-based evaluation.
-    
+def fixed_time_split(df: pd.DataFrame,
+                     n_test_dates: int = TEST_SPLIT_GAME_DATES) -> Dict[str, Any]:
+    """Split by date: the last n_test_dates game dates are the test set. At least
+    one date is kept for training.
+
+    The result also fills the metric columns the dashboard reads
+    (best_test_size, best_split_date...). best_r2 and best_rmse are set once
+    the model is evaluated.
+
     Args:
-        df: preprocessed DataFrame with game_date column
-        target: target variable name
-        feature_cols: list of feature column names
-        test_sizes: candidate test set sizes to evaluate
-        
+        df: Preprocessed data with a game_date column.
+        n_test_dates: Number of game dates in the test set.
+
     Returns:
-        dict with keys: best_test_size, best_split_date, best_r2, best_rmse
+        dict: split_date, best_test_size, best_split_date, best_r2, best_rmse.
     """
-    # Initialize tracking variables
-    best_size = None
-    best_r2 = -np.inf
-    best_rmse = np.inf
-    best_split_date = None
-    
-    # Unique sorted game dates for splitting
     unique_dates = np.sort(df['game_date'].unique())
-    
-    # Find best split
-    logger.info(f"🔍 Searching for best split across {len(test_sizes)} test sizes...")
-    for ts in test_sizes:
-        idx = int((1 - ts) * len(unique_dates))
-        split_date = unique_dates[idx]
-        
-        train_df = df[df['game_date'] < split_date]
-        test_df = df[df['game_date'] >= split_date]
-        
-        X_tr, y_tr = train_df[feature_cols], train_df[target]
-        X_te, y_te = test_df[feature_cols], test_df[target]
-        
-        # Clean data
-        X_tr = X_tr.replace([np.inf, -np.inf], np.nan).fillna(0)
-        X_te = X_te.replace([np.inf, -np.inf], np.nan).fillna(0)
-        
-        # Quick baseline model for split evaluation
-        model = LGBMRegressor(objective='regression', n_estimators=200, verbose=-1)
-        model.fit(X_tr, y_tr)
-        
-        y_pred = np.asarray(model.predict(X_te)).ravel()
-        rmse = np.sqrt(mean_squared_error(y_te, y_pred))
-        r2 = r2_score(y_te, y_pred)
-        
-        logger.info(f"  test_size={ts:.2f} → R²={r2:.4f}, RMSE={rmse:.4f}")
-        
-        if r2 > best_r2:
-            best_r2 = r2
-            best_rmse = rmse
-            best_size = ts
-            best_split_date = split_date
-    
-    logger.info(f"✅ Best split: test_size={best_size} (R²={best_r2:.4f})")
-    
+    if len(unique_dates) < 2:
+        raise ValueError("Need at least 2 game dates for a train/test split.")
+
+    n_test = min(n_test_dates, len(unique_dates) - 1)
+    split_date = unique_dates[-n_test]
+    logger.info(f"Fixed split: last {n_test} game dates are the test set "
+                f"(from {pd.Timestamp(split_date).date()})")
+
     return {
-        'best_test_size': best_size,
-        'best_split_date': best_split_date,
-        'best_r2': best_r2,
-        'best_rmse': best_rmse
+        'split_date': split_date,
+        'best_test_size': n_test / len(unique_dates),
+        'best_split_date': split_date,
+        'best_r2': None,
+        'best_rmse': None,
     }
 
 def tune_hyperparameters(X_train: pd.DataFrame, y_train: pd.Series,
                          n_iter: int = 20, cv_splits: int = 3,
                          alpha: Optional[float] = None) -> Dict[str, Any]:
-    """
-    Tune LightGBM hyperparameters using RandomizedSearchCV with time-series CV.
+    """Tune the LightGBM params with RandomizedSearchCV and TimeSeriesSplit.
 
     Args:
-        X_train: training features
-        y_train: training target
-        n_iter: number of random search iterations
-        cv_splits: number of time-series cross-validation splits
-        alpha: quantile level (e.g. 0.75). When provided the base estimator uses
-               objective='quantile' and tuning is scored with pinball loss.
-               When None, objective='regression' and RMSE scoring are used.
+        X_train: Training features.
+        y_train: Training target.
+        n_iter: Number of random search iterations.
+        cv_splits: Number of time-series folds.
+        alpha: Quantile, e.g. 0.5: quantile objective scored with the pinball
+            loss. None: regression objective scored with the RMSE.
 
     Returns:
-        dict with best hyperparameters (objective/alpha are NOT included —
-        they are fixed constants, not search dimensions)
+        dict: Best params, without objective and alpha.
     """
     logger.info(f"🎯 Tuning hyperparameters ({n_iter} iterations, {cv_splits}-fold TimeSeriesCV)...")
 
@@ -113,7 +79,6 @@ def tune_hyperparameters(X_train: pd.DataFrame, y_train: pd.Series,
             'max_depth':          [5, 6, 7, 8],
             'num_leaves':         [31, 40, 50, 63],
             'min_child_samples':  [30, 40, 50],
-            'subsample':          [0.7, 0.8, 0.9],
             'colsample_bytree':   [0.5, 0.6, 0.7],
             'reg_alpha':          [0.1, 0.5, 1.0],
             'reg_lambda':         [0.5, 1.0, 2.0],
@@ -126,7 +91,6 @@ def tune_hyperparameters(X_train: pd.DataFrame, y_train: pd.Series,
             'max_depth':          [6, 7, 8, 9],
             'num_leaves':         [50, 63, 80, 100],
             'min_child_samples':  [30, 40, 50],
-            'subsample':          [0.7, 0.8, 1.0],
             'colsample_bytree':   [0.6, 0.7],
             'reg_alpha':          [0.0, 0.5, 1.0],
             'reg_lambda':         [0.5, 1.0],
@@ -207,18 +171,17 @@ def train_model(X_train: pd.DataFrame, y_train: pd.Series,
 def evaluate_model(model: LGBMRegressor, 
                    X_test: pd.DataFrame, y_test: pd.Series,
                    X_train: pd.DataFrame, y_train: pd.Series) -> Dict[str, Any]:
-    """
-    Comprehensive model evaluation on train and test sets.
-    
+    """Compute the train and test metrics.
+
     Args:
-        model: trained model
-        X_test: test features
-        y_test: test target
-        X_train: train features (for overfitting check)
-        y_train: train target
-        
+        model: Trained model.
+        X_test: Test features.
+        y_test: Test target.
+        X_train: Train features.
+        y_train: Train target.
+
     Returns:
-        dict with train/test metrics
+        dict: Train and test metrics.
     """
     logger.info(f"📊 Evaluating model performance...")
     
@@ -303,21 +266,24 @@ def save_model_artifact(model: Any, metrics: Dict[str, Any],
                         filepath: str,
                         save_mode: str = "local",
                         scaler: Any = None, 
-                        encoder: OneHotEncoder | None = None) -> None:
-    """
-    Save trained model, scaler, feature columns, and metrics to disk or GCS.
-    
+                        encoder: OneHotEncoder | None = None,
+                        best_params: Optional[Dict[str, Any]] = None) -> None:
+    """Save the model with its features, encoder, params and metrics, to disk
+    or GCS.
+
     Args:
-        model: trained model to save
-        metrics: evaluation metrics to save
-        feature_cols: list of feature columns
-        target: target variable name
-        key_stats: dictionary of key stats
-        categorical_cols: list of categorical columns
-        filepath: path where to save the model artifact
-        save_mode: save mode ('local' or 'bq')
-        scaler: optional scaler object
-        encoder: optional OneHotEncoder object
+        model: Trained model.
+        metrics: Evaluation metrics.
+        feature_cols: Feature columns.
+        target: Target name.
+        key_stats: Key stats.
+        categorical_cols: Categorical columns.
+        filepath: Model directory.
+        save_mode: 'local' or 'bq'.
+        scaler: Optional scaler.
+        encoder: Optional fitted OneHotEncoder.
+        best_params: Params the model was trained with, reused by later runs
+            without tuning (see resolve_default_params).
     """
     # Define full filepath
     full_path = os.path.join(filepath, f"{target}_model.pkl")
@@ -333,6 +299,7 @@ def save_model_artifact(model: Any, metrics: Dict[str, Any],
         'target': target,
         'key_stats': key_stats,
         'categorical_cols': categorical_cols,
+        'best_params': best_params,
         'training_date': datetime.now().isoformat()
     }
 
@@ -353,16 +320,15 @@ def save_model_artifact(model: Any, metrics: Dict[str, Any],
 
 
 def load_model_artifact(model_path: str, target: str, mode: str) -> Any:
-    """
-    Load a model artifact from either local disk or GCS.
+    """Load a model from disk or GCS.
 
     Args:
-        model_path: local path or 'gs://bucket/obj' (can be directory or full .pkl path)
-        target: target variable name (e.g., 'points', 'fantasy_points')
-        mode: 'local' or 'bq' (if 'bq' and path is gs://, downloads from GCS)
+        model_path: Local path or gs:// path, a directory or a .pkl file.
+        target: Target name, e.g. 'fantasy_points'.
+        mode: 'local' or 'bq'.
 
     Returns:
-        The trained model object
+        The model.
     """
     # If model_path is a directory, append the target model filename
     if not model_path.endswith('.pkl'):
