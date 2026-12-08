@@ -89,8 +89,7 @@ Environment variables read by `run_all.sh`:
 
 Two Cloud Run jobs: `nba-training-prod`, built from `master` and run daily by Cloud Scheduler, and `nba-training-develop`, built from `dev` and `feature/*`. A local Jenkins runs the tests, builds the image and updates the job. The infrastructure is in Terraform.
 
-- [docs/CLOUD_SETUP_QUICKSTART.md](docs/CLOUD_SETUP_QUICKSTART.md): first setup
-- [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md) and [docs/CLOUD_JOBS_GUIDE.md](docs/CLOUD_JOBS_GUIDE.md): deploying and running the jobs
+- [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md): environments, configuration, deploying and running the jobs
 - [docs/JENKINS_SETUP.md](docs/JENKINS_SETUP.md): CI/CD
 - [infra/README.md](infra/README.md): Terraform
 
