@@ -1,4 +1,4 @@
-"""Helper functions for training pipelines - implements read/transform/persist pattern."""
+"""Steps of the training pipeline, used by UnifiedModelTrainer."""
 
 import logging
 import os
@@ -29,14 +29,13 @@ logger = logging.getLogger(__name__)
 
 
 def read_training_data(save_mode: str = "local") -> Dict[str, pd.DataFrame]:
-    """
-    Read all required data for training.
-    
+    """Read the box scores, advanced box scores and players.
+
     Args:
-        save_mode: Data source mode ('local' or 'bq')
-        
+        save_mode: 'local' or 'bq'.
+
     Returns:
-        Dictionary with boxscore, advanced, and players dataframes
+        dict of DataFrames.
     """
     logger.info("Loading training data...")
     box = load_data(BoxscoreFileName, mode=save_mode)
@@ -58,19 +57,18 @@ def transform_data(
     rolling_windows: List[int],
     target_computer_fn=None
 ) -> Tuple[pd.DataFrame, List[str], List[str], Any]:
-    """
-    Transform raw data into ML-ready features.
-    
+    """Build the training data: preprocessing, target and features.
+
     Args:
-        data_map: Dictionary with raw dataframes
-        target_variable: Name of target column ('points' or 'fantasy_points')
-        key_stats: Dictionary of statistics to use as features
-        categorical_cols: List of categorical columns
-        rolling_windows: List of rolling window sizes
-        target_computer_fn: Optional function to compute custom target
-        
+        data_map: Raw DataFrames from read_training_data.
+        target_variable: Target column.
+        key_stats: Stats used as features.
+        categorical_cols: Categorical columns.
+        rolling_windows: Window sizes, in games.
+        target_computer_fn: Optional function that computes the target.
+
     Returns:
-        Tuple of (transformed_df, feature_columns, encoded_columns, encoder)
+        Tuple of (data, feature columns, encoded columns, encoder).
     """
     logger.info("Transforming data...")
     
@@ -114,17 +112,15 @@ def split_train_test(
     target_variable: str,
     feature_cols: List[str]
 ) -> Tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series, Dict[str, Any]]:
-    """
-    Perform the fixed time-based train/test split (last TEST_SPLIT_GAME_DATES
-    game dates are the test set).
+    """Split by date: the last TEST_SPLIT_GAME_DATES game dates are the test set.
 
     Args:
-        df: Transformed dataframe
-        target_variable: Name of target column
-        feature_cols: List of feature column names
+        df: Output of transform_data.
+        target_variable: Target column.
+        feature_cols: Feature columns.
 
     Returns:
-        Tuple of (X_train, X_test, y_train, y_test, split_info)
+        Tuple of (X_train, X_test, y_train, y_test, split_info).
     """
     logger.info("Performing train/test split...")
     split_info = fixed_time_split(df)
@@ -147,25 +143,21 @@ def resolve_default_params(
     save_mode: str,
     default_params: Dict[str, Any]
 ) -> Tuple[Dict[str, Any], str]:
-    """
-    Pick the hyperparameters for a run without tuning.
+    """Pick the params of a run without tuning.
 
-    Reuses the params stored in the previous model artifact at model_path
-    only if they came from tuning (params_source in TUNED_PARAM_SOURCES), so
-    tuning can run weekly instead of daily. An artifact trained on the
-    defaults, or with no params_source (older artifacts), gives the current
-    default_params, so edits to DEFAULT_PARAMS take effect on the next run.
-    The fixed params (objective, alpha) always come from default_params, so
-    changing them in code takes effect even when tuned params are reused.
+    Reuses the params of the previous model at model_path if they came from
+    tuning (params_source in TUNED_PARAM_SOURCES). Otherwise, or with no
+    previous model, returns default_params. objective and alpha always come
+    from default_params.
 
     Args:
-        model_path: Model path of the previous artifact (local dir or gs://)
-        target_variable: Target name (artifact file is <target>_model.pkl)
-        save_mode: 'local' or 'bq' (where to read the artifact from)
-        default_params: DEFAULT_PARAMS for this target
+        model_path: Directory of the previous model, local or gs://.
+        target_variable: Target name; the file is <target>_model.pkl.
+        save_mode: 'local' or 'bq'.
+        default_params: DEFAULT_PARAMS of the target.
 
     Returns:
-        Tuple of (params, source) with source 'previous_artifact' or 'default'
+        Tuple of (params, source), source being 'previous_artifact' or 'default'.
     """
     # Same location save_model_artifact writes to (it always appends the file
     # name, even when model_path ends in .pkl)
@@ -206,25 +198,21 @@ def train_and_evaluate(
     default_params: Optional[Dict[str, Any]] = None,
     refit_full: bool = True
 ) -> Tuple[Any, Dict[str, Any]]:
-    """
-    Train model with optional hyperparameter tuning.
-
-    The train/test split is only used to compute the metrics. With
-    refit_full=True (default) the returned model is then refit on train + test
-    with the same params, so the served model has seen the most recent games.
+    """Train on the train set, compute the test metrics, then refit on train +
+    test (refit_full) so the saved model has seen the latest games.
 
     Args:
-        X_train: Training features
-        y_train: Training target
-        X_test: Test features
-        y_test: Test target
-        tune_params: Whether to perform hyperparameter tuning
-        n_iter: Number of tuning iterations
-        default_params: Default hyperparameters if not tuning
-        refit_full: Refit the returned model on train + test after evaluation
+        X_train: Train features.
+        y_train: Train target.
+        X_test: Test features.
+        y_test: Test target.
+        tune_params: Tune the params.
+        n_iter: Number of tuning iterations.
+        default_params: Params to use without tuning.
+        refit_full: Refit on train + test after the evaluation.
 
     Returns:
-        Tuple of (trained_model, metrics_dict)
+        Tuple of (model, metrics).
     """
     logger.info("Training model...")
     
@@ -282,19 +270,18 @@ def persist_model(
     save_mode: str = "local", 
     encoder: Any = None
 ) -> None:
-    """
-    Save trained model and metadata.
-    
+    """Save the model and its metadata (see save_model_artifact).
+
     Args:
-        model: Trained model object
-        metrics: Model performance metrics
-        feature_cols: List of feature column names
-        target_variable: Name of target column
-        key_stats: Dictionary of statistics used
-        categorical_cols: List of categorical columns
-        model_path: Path to save model
-        save_mode: Save mode ('local' or 'bq')
-        encoder: Fitted encoder object (optional)
+        model: Trained model.
+        metrics: Metrics.
+        feature_cols: Feature columns.
+        target_variable: Target column.
+        key_stats: Key stats.
+        categorical_cols: Categorical columns.
+        model_path: Model directory.
+        save_mode: 'local' or 'bq'.
+        encoder: Optional fitted encoder.
     """
     logger.info("Persisting model artifact...")
     save_model_artifact(

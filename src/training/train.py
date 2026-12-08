@@ -1,8 +1,4 @@
-"""Unified training module for NBA player predictions.
-
-Supports training models for different targets (points, fantasy_points)
-using a consistent read/transform/persist pattern with configurable parameters.
-"""
+"""Trainer for every target (points, fantasy_points)."""
 
 import logging
 from typing import Dict, Any, Optional
@@ -63,16 +59,12 @@ class UnifiedModelTrainer:
         save_mode: str = "local",
         quantile_alpha: Optional[float] = None
     ) -> None:
-        """
-        Initialize the unified trainer.
-        
-        Args:
-            target: Target variable ('points' or 'fantasy_points')
-            model_path: Path to save trained model
-            save_mode: Save mode ('local' or 'bq')
-            quantile_alpha: Quantile for targets trained with the quantile
-                objective (e.g. 0.25 / 0.5 / 0.75 for floor / median /
-                ceiling models). None keeps DEFAULT_PARAMS (0.5 for fantasy).
+        """Args:
+            target: 'points' or 'fantasy_points'.
+            model_path: Model directory.
+            save_mode: 'local' or 'bq'.
+            quantile_alpha: Quantile of a quantile model, e.g. 0.25 for a floor
+                model. None keeps DEFAULT_PARAMS (0.5 for fantasy_points).
         """
         if target not in ['points', 'fantasy_points']:
             raise ValueError(f"Invalid target: {target}. Must be 'points' or 'fantasy_points'")
@@ -158,12 +150,11 @@ class UnifiedModelTrainer:
         )
 
     def run(self, tune_params: bool = True, n_iter: int = 20) -> None:
-        """
-        Execute complete training pipeline: read → transform → train → persist.
-        
+        """Read, transform, train and save.
+
         Args:
-            tune_params: Whether to perform hyperparameter tuning
-            n_iter: Number of tuning iterations
+            tune_params: Tune the params.
+            n_iter: Number of tuning iterations.
         """
         try:
             logger.info(f"Starting training pipeline for {self.target}...")

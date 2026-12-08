@@ -12,16 +12,14 @@ logger = logging.getLogger(__name__)
 
 
 def position_group(listed: pd.Series, fallback: pd.Series) -> pd.Series:
-    """
-    Position group (G / F / C) from the player's listed position.
+    """Position group (G, F or C) from the player's listed position.
 
     Args:
-        listed (pd.Series): Listed position from the players table (e.g. "G-F").
-        fallback (pd.Series): Value used where the listed position is missing
-            or unknown.
+        listed (pd.Series): Listed position from the players table, e.g. "G-F".
+        fallback (pd.Series): Used where the listed position is missing.
 
     Returns:
-        pd.Series: Position group per row.
+        pd.Series: Position group of each row.
     """
     return listed.map(POSITION_GROUPS).fillna(fallback)
 
@@ -33,16 +31,15 @@ OPP_POSITION_KEYS: list[str] = ["position_group", "opponent", game_date_col, sea
 def merge_data(
     box: pd.DataFrame, adv: pd.DataFrame, players: pd.DataFrame
 ) -> pd.DataFrame:
-    """
-    Merge boxscore, advanced stats, and players data.
+    """Merge the box scores with the advanced stats and the players' listed position.
 
     Args:
-        box (pd.DataFrame): Basic boxscore data.
-        adv (pd.DataFrame): Advanced boxscore data.
-        players (pd.DataFrame): Players data.
+        box (pd.DataFrame): Box scores.
+        adv (pd.DataFrame): Advanced box scores.
+        players (pd.DataFrame): Players.
 
     Returns:
-        pd.DataFrame: Merged DataFrame.
+        pd.DataFrame: One row per box score row.
     """
     # Merge boxscore df + players
     df_merged = box.merge(
@@ -72,14 +69,14 @@ def merge_data(
 
 
 def preprocess_data(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Preprocess the data: parse minutes, handle positions, dates, season, home/away.
+    """Clean the merged data: minutes, position group, dates, game id columns,
+    home / away and opponent. Drops the games a player did not play.
 
     Args:
-        df (pd.DataFrame): Merged DataFrame.
+        df (pd.DataFrame): Output of merge_data.
 
     Returns:
-        pd.DataFrame: Preprocessed DataFrame.
+        pd.DataFrame: Rows of games played.
     """
     # Transform minutes from string to float
     if "minutes" in df.columns:
@@ -130,24 +127,18 @@ GAME_TYPE_CODES: Dict[str, str] = {"2": "regular", "4": "playoffs", "5": "playin
 
 
 def add_game_id_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Add the columns derived from gameId, e.g. 0022600187:
-      - game_type: digit 3 -> "regular" (2), "playoffs" (4), "playin" (5),
-        anything else "other". Categorical model feature.
-      - season: 2000 + digits 4-5 (2026 for the 2026-27 season). Used for
-        grouping only, never one-hot encoded (a new season would be unseen).
+    """Add game_type and season from the gameId, e.g. 0022600187.
 
-    Ids are zero-padded to 10 digits first: BigQuery stores "0022600187", while
-    local CSVs load it as the integer 22600187.
-
-    Shared by preprocess_data (history) and the inference "tonight" rows, so
-    both get the exact same value for the same gameId.
+    The 3rd digit is the game type: 2 regular, 4 playoffs, 5 play-in, else
+    other. The 4th-5th digits are the season: 26 gives 2026, for 2026-27.
+    Ids are padded to 10 digits first, since local CSV files read them as
+    numbers.
 
     Args:
-        df (pd.DataFrame): DataFrame with a gameId column.
+        df (pd.DataFrame): Data with a gameId column.
 
     Returns:
-        pd.DataFrame: DataFrame with the derived columns added.
+        pd.DataFrame: Data with game_type and season.
     """
     if game_id_col in df.columns:
         gid = df[game_id_col].astype(str).str.split(".").str[0].str.zfill(10)
@@ -157,16 +148,14 @@ def add_game_id_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def add_games_into_season(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Add `games_into_season`: number of games the player played earlier in the
-    same season (0 for the first one). Rows are history only (DNPs are already
-    dropped), plus at inference a tonight row, which counts all earlier games.
+    """Add games_into_season: the number of games the player played earlier in
+    the season.
 
     Args:
-        df (pd.DataFrame): DataFrame with personId, season and game_date.
+        df (pd.DataFrame): Data with personId, season and game_date.
 
     Returns:
-        pd.DataFrame: DataFrame with a games_into_season column.
+        pd.DataFrame: Data with games_into_season.
     """
     if not {"personId", "season", "game_date"}.issubset(df.columns):
         return df
@@ -176,19 +165,14 @@ def add_games_into_season(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def add_rest_days(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Add `rest_days`: days since the team's previous game (3 for a team's first
-    game, capped at 7).
-
-    Computed on distinct (teamId, game_date) pairs, so every player of a team
-    gets the same value for a game. Diffing player rows directly gave 0 to all
-    rows of a game except the first.
+    """Add rest_days: days since the team's previous game, 3 for its first game,
+    at most 7. All players of a team get the same value for a game.
 
     Args:
-        df (pd.DataFrame): DataFrame with teamId and game_date columns.
+        df (pd.DataFrame): Data with teamId and game_date.
 
     Returns:
-        pd.DataFrame: DataFrame with a rest_days column.
+        pd.DataFrame: Data with rest_days.
     """
     if "teamId" not in df.columns or "game_date" not in df.columns:
         return df
@@ -210,15 +194,16 @@ def add_rest_days(df: pd.DataFrame) -> pd.DataFrame:
 def create_historical_features(
     df: pd.DataFrame, target_col: str = "points"
 ) -> pd.DataFrame:
-    """
-    Create historical performance features based on position group opponent and game date (time aware).
+    """Add the opponent averages: mean target of the starters of each position
+    group against each opponent, over its last 10 and 20 games and over the
+    current season. Each row only sees earlier dates.
 
     Args:
-        df (pd.DataFrame): The input DataFrame already prepared with basic features.
-        target_col (str): The target column to compute historical averages for (e.g., 'points' or 'fantasy_points').
+        df (pd.DataFrame): Preprocessed data.
+        target_col (str): Column to average, e.g. "fantasy_points".
 
     Returns:
-        pd.DataFrame: The DataFrame with historical features added.
+        pd.DataFrame: Data with the avg_<target>_opp_position_* columns.
     """
     # Filter out bench players and copy to avoid SettingWithCopyWarning
     df_hist = df[df["position"] != "BENCH"].copy()
@@ -277,15 +262,17 @@ def create_historical_features(
 
 
 def normalize_features(df: pd.DataFrame, key_stats: Dict[str, str]) -> pd.DataFrame:
-    """
-    Normalizing by playing time and pace gives features comparable across starters and bench.
+    """Add per-36-minute and per-possession versions of the key stats.
+
+    Appearances under MIN_MINUTES_PER36 minutes, or with no possession, get
+    NaN. Engineering stats are copied as they are.
 
     Args:
-        df (pd.DataFrame): input DataFrame
-        key_stats (Dict[str, str]): dictionary of stats to normalize
+        df (pd.DataFrame): Data with minutes and possessions.
+        key_stats (Dict[str, str]): Stats and their kind ("raw" or "engineering").
 
     Returns:
-        pd.DataFrame: The DataFrame with normalized features added.
+        pd.DataFrame: Data with the *_per36 and *_per_poss columns.
     """
 
     raw_stats = {k for k, v in key_stats.items() if "raw" in v.lower()}
@@ -317,16 +304,15 @@ def normalize_features(df: pd.DataFrame, key_stats: Dict[str, str]) -> pd.DataFr
 def compute_rolling_stats(
     df: pd.DataFrame, key_stats: Dict[str, str], windows: List[int] = [5, 10, 20]
 ) -> pd.DataFrame:
-    """
-    Compute rolling averages for key stats over specified windows.
+    """Add the player's mean of each raw stat over the previous N games.
 
     Args:
-        df (pd.DataFrame): input DataFrame
-        key_stats (Dict[str, str]): dictionary of stats to compute rolling averages for
-        windows (List[int]): list of window sizes (in number of games)
+        df (pd.DataFrame): Data with the normalized stats.
+        key_stats (Dict[str, str]): Stats and their kind.
+        windows (List[int]): Window sizes, in games.
 
     Returns:
-        pd.DataFrame: The DataFrame with rolling average features added.
+        pd.DataFrame: Data with the *_rolling_<N> columns.
     """
     # Sort by personId and game_date to ensure correct rolling calculations
     df = df.sort_values(by=["personId", "game_date"], ascending=[True, True]).copy()
@@ -373,19 +359,17 @@ def encode_categorical_features(
     categorical_cols: List[str],
     encoder: OneHotEncoder | None = None
 ) -> Tuple[pd.DataFrame, List[str], OneHotEncoder]:
-    """
-    Encode categorical features using one-hot encoding.
+    """One-hot encode the categorical columns.
 
     Args:
-        df (pd.DataFrame): input DataFrame
-        categorical_cols (List[str]): list of categorical columns to encode
-        encoder (OneHotEncoder, optional): Pre-fitted OneHotEncoder. If None, a new one will be fitted.
+        df (pd.DataFrame): Data to encode.
+        categorical_cols (List[str]): Columns to encode.
+        encoder (OneHotEncoder, optional): Fitted encoder; a new one is fitted
+            if None.
 
     Returns:
-        Tuple[pd.DataFrame, List[str], OneHotEncoder]:
-            - DataFrame with one-hot encoded categorical features added
-            - List of new feature names
-            - Fitted encoder
+        Tuple[pd.DataFrame, List[str], OneHotEncoder]: Encoded data, names of
+        the new columns, and the encoder.
     """
     if encoder is None:
         # encode categorical features
@@ -411,15 +395,14 @@ def encode_categorical_features(
 def get_feature_cols(
     key_stats: Dict[str, str], rolling_periods: List[int] = [5, 10, 20]
 ) -> List[str]:
-    """
-    Generate the list of feature columns based on key stats and rolling periods.
+    """List the numeric feature columns of the model.
 
     Args:
-        key_stats (Dict[str, str]): dictionary of stats
-        rolling_periods (List[int]): list of rolling window sizes
+        key_stats (Dict[str, str]): Stats and their kind.
+        rolling_periods (List[int]): Window sizes, in games.
 
     Returns:
-        List[str]: List of feature column names
+        List[str]: Feature column names.
     """
     feature_cols = []
 
@@ -466,23 +449,19 @@ def build_features(
     key_stats: Dict[str, str],
     rolling_windows: List[int],
 ) -> pd.DataFrame:
-    """
-    Feature steps shared by training and inference, run after preprocess_data
-    and the target computation.
+    """Build every model feature. Used for training and for prediction.
 
-    At inference the input also holds one "tonight" row per player-game (NaN
-    stats and target, see append_tonight_rows). Every feature here is computed
-    from earlier rows only (shift(1)), so a tonight row gets the last N games up
-    to and including the most recent one, tonight's opponent and tonight's rest.
+    Each feature only uses earlier rows, so at prediction time tonight's row
+    gets the averages up to the last game played.
 
     Args:
-        df (pd.DataFrame): Preprocessed DataFrame with the target column.
-        target_col (str): Target column for the opponent/position averages.
-        key_stats (Dict[str, str]): Stats to normalize and roll.
-        rolling_windows (List[int]): Rolling window sizes (in games).
+        df (pd.DataFrame): Preprocessed data with the target column.
+        target_col (str): Target column.
+        key_stats (Dict[str, str]): Stats and their kind.
+        rolling_windows (List[int]): Window sizes, in games.
 
     Returns:
-        pd.DataFrame: DataFrame with all model features added.
+        pd.DataFrame: Data with the features.
     """
     df = add_rest_days(df)
     df = add_games_into_season(df)
@@ -498,19 +477,15 @@ TONIGHT_FLAG: str = "is_tonight"
 def make_tonight_rows(
     future_games: pd.DataFrame, history: pd.DataFrame
 ) -> pd.DataFrame:
-    """
-    Turn the scheduled player-games into rows shaped like the history, with no
-    stats, so the shared feature code can build tonight's features.
-
-    Only players with at least one played game in the history get a row (a
-    player with no history cannot be predicted).
+    """Turn tonight's scheduled player-games into rows like the history, without
+    stats. Players with no game played in the history are left out.
 
     Args:
         future_games (pd.DataFrame): Output of get_future_games_players.
-        history (pd.DataFrame): Preprocessed history (strictly before tonight).
+        history (pd.DataFrame): Preprocessed history, before tonight.
 
     Returns:
-        pd.DataFrame: One row per player-game, flagged with TONIGHT_FLAG.
+        pd.DataFrame: One row per player-game, with TONIGHT_FLAG set.
     """
     rows = pd.DataFrame(
         {
@@ -549,23 +524,21 @@ def build_inference_features(
     key_stats: Dict[str, str],
     rolling_windows: List[int],
 ) -> pd.DataFrame:
-    """
-    Build tonight's feature rows with the same code path as training.
+    """Build the features of tonight's games with the training code.
 
-    Appends one tonight row per player-game to the history, runs build_features
-    and keeps only the tonight rows. A player listed for two games on the same
-    date (stale roster data) is handled in separate passes, so a tonight row
-    never sees another tonight row in its rolling window.
+    Adds tonight's rows to the history, runs build_features and keeps
+    tonight's rows. A player listed twice on the same date is handled in
+    separate passes.
 
     Args:
         history (pd.DataFrame): Preprocessed history with the target column.
         future_games (pd.DataFrame): Output of get_future_games_players.
-        target_col (str): Target column name.
-        key_stats (Dict[str, str]): Stats to normalize and roll.
-        rolling_windows (List[int]): Rolling window sizes (in games).
+        target_col (str): Target column.
+        key_stats (Dict[str, str]): Stats and their kind.
+        rolling_windows (List[int]): Window sizes, in games.
 
     Returns:
-        pd.DataFrame: Feature rows for tonight (not yet encoded).
+        pd.DataFrame: Tonight's rows, not encoded.
     """
     tonight = make_tonight_rows(future_games, history)
     if tonight.empty:
@@ -584,12 +557,13 @@ def build_inference_features(
 
 
 def count_games_played(box: pd.DataFrame) -> pd.DataFrame:
-    """
-    Count distinct games each player actually played (minutes > 0).
+    """Count the games each player played (minutes > 0).
+
     Args:
-        box (pd.DataFrame): raw boxscore with minutes as "MM:SS" strings
+        box (pd.DataFrame): Box scores, minutes as "MM:SS".
+
     Returns:
-        pd.DataFrame: DataFrame with personId and games_played columns
+        pd.DataFrame: personId and games_played.
     """
     played: pd.DataFrame = box[box["minutes"].apply(parse_minutes) > 0]
     return (
@@ -601,18 +575,18 @@ def count_games_played(box: pd.DataFrame) -> pd.DataFrame:
 
 
 def get_volatility(df_historical: pd.DataFrame, target_variable: str) -> pd.DataFrame:
-    """
-    Calculate fantasy points volatility (std dev over last 20 games).
+    """Standard deviation of each player's target over the last 20 games played
+    (at least 5).
+
     Args:
-        df_historical (pd.DataFrame): input DataFrame
-        target_variable (str): target variable for volatility calculation
+        df_historical (pd.DataFrame): Preprocessed history.
+        target_variable (str): Target column.
+
     Returns:
-        pd.DataFrame: DataFrame with personId and fantasy_volatility columns
+        pd.DataFrame: personId and fantasy_volatility.
     """
 
-    # Calculate volatility (std dev of fantasy points over last 10 games)
-    # We need to do this on the full history before taking the tail
-    # Missed games (minutes == 0) are not real scores, so they are left out
+    # Missed games (minutes == 0) are not scores
     df_played: pd.DataFrame = df_historical[df_historical["minutes"] > 0]
     df_hist_sorted: pd.DataFrame = df_played.sort_values(["personId", "game_date"])
     df_hist_sorted["fantasy_volatility"] = df_hist_sorted.groupby("personId")[
@@ -638,21 +612,19 @@ def get_final_df(
     measure_prediction: int,
     measure_volatility: int,
 ) -> pd.DataFrame:
-    """
-    Predict tonight's games and build the narrow-format predictions DataFrame.
+    """Predict tonight's games and return the predictions in narrow format.
 
     Args:
-        features_df (pd.DataFrame): Encoded tonight rows from
-            build_inference_features (one row per player-game).
-        volatility_df (pd.DataFrame): DataFrame with personId, fantasy_volatility.
-        model (Any): Trained model for prediction.
-        feature_names (List[str]): Feature names (before encoding).
+        features_df (pd.DataFrame): Encoded rows from build_inference_features.
+        volatility_df (pd.DataFrame): Output of get_volatility.
+        model (Any): Trained model.
+        feature_names (List[str]): Numeric feature names.
         encoded_feature_names (List[str]): One-hot encoded feature names.
-        measure_prediction (int): Measure code for predictions.
-        measure_volatility (int): Measure code for volatility.
+        measure_prediction (int): Measure code of the predictions.
+        measure_volatility (int): Measure code of the volatility.
 
     Returns:
-        pd.DataFrame: Prediction and volatility rows (narrow format).
+        pd.DataFrame: One prediction row and one volatility row per player-game.
     """
     final_features: List[str] = feature_names + encoded_feature_names
 

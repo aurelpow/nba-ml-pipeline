@@ -48,7 +48,7 @@ class PostGameEvaluator(metaclass=SingletonMeta):
     # ------------------------------------------------------------------
 
     def read_data(self) ->  Dict[str, pd.DataFrame]:
-        """Load Measure=2 (fantasy) predictions for self.date."""
+        """Load the fantasy predictions (Measure 2) of self.date."""
         
         logger.info(f"Loading data...")
 
@@ -60,13 +60,13 @@ class PostGameEvaluator(metaclass=SingletonMeta):
                  "predictions": predictions}
 
     def _filter_boxscore(self, box: pd.DataFrame) -> pd.DataFrame:
-        """
-        Filter boxscore to rows for self.date where minutes > 0 (i.e. player actually played).
-        This ensures we only evaluate on players who had a chance to earn fantasy points. 
+        """Keep the box score rows of self.date where the player played.
+
         Args:
-            - box: raw boxscore dataframe with all dates and players
+            box: Box scores.
+
         Returns:
-            - box_filtered: filtered dataframe for evaluation
+            Box scores of the games played that day.
         """
 
         minutes_float: pd.Series = box[minutes_col].apply(parse_minutes)
@@ -79,12 +79,13 @@ class PostGameEvaluator(metaclass=SingletonMeta):
         return box_filtered
     
     def _filter_predictions(self, predictions: pd.DataFrame) -> pd.DataFrame:
-        """ 
-        Filter predictions to rows for self.date and Measure=2 (fantasy points).
+        """Keep the fantasy predictions (Measure 2) of self.date.
+
         Args:
-            - predictions: raw predictions dataframe with all dates, measures, and players
+            predictions: Predictions table.
+
         Returns:
-            - predictions_filtered: filtered dataframe for evaluation
+            Predictions of that day.
         """
         predictions_filtered: pd.DataFrame = predictions[
             (pd.to_datetime(predictions[game_date_col_alt]).dt.strftime("%Y-%m-%d") == self.date) &
@@ -94,24 +95,27 @@ class PostGameEvaluator(metaclass=SingletonMeta):
         return predictions_filtered
     
     def _calculate_fantasy_score(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        Calculate fantasy points for each player-game in the boxscore dataframe using the compute_fantasy_points function.
+        """Add the fantasy_points column.
+
         Args:
-            - df: filtered boxscore dataframe for self.date with minutes > 0
+            df: Output of _filter_boxscore.
+
         Returns:
-            - df: dataframe with fantasy points calculated in 'fantasy_points' column
+            Box scores with fantasy_points.
         """
         # Use the compute_fantasy_points function to calculate fantasy points based on boxscore stats
         df: pd.DataFrame = compute_fantasy_points(df)
         return df
 
     def _merge(self, predictions: pd.DataFrame, actuals: pd.DataFrame) -> pd.DataFrame:
-        """Inner-join predictions to actuals on person_id; drop incomplete rows.
+        """Join the predictions with the actual scores on the player.
+
         Args:
-            - predictions: filtered predictions dataframe for self.date and Measure=2
-            - actuals: filtered boxscore dataframe for self.date with minutes > 0
+            predictions: Output of _filter_predictions.
+            actuals: Output of _calculate_fantasy_score.
+
         Returns:
-            - merged: dataframe with predictions and actual ttfl_score, ready for metric computation
+            One row per player with a prediction and an actual score.
         """
         if predictions.empty or actuals.empty:
             logger.warning("Empty predictions or actuals — cannot merge.")
@@ -141,14 +145,13 @@ class PostGameEvaluator(metaclass=SingletonMeta):
     def _compute_metrics(
         self, df: pd.DataFrame
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
-        """
-        Compute evaluation metrics (MAE, RMSE, Bias, Correlation) for each confidence tier and overall (Global).
-        Also prepare a detailed dataframe with player-level errors for further analysis.
+        """Compute MAE, RMSE, bias and correlation per confidence tier and overall.
+
         Args:
-            - df: merged dataframe with predictions and actual fantasy points, plus confidence scores
-            Returns:
-            - aggregated_df: dataframe with metrics aggregated by confidence tier and overall
-            - detail_df: dataframe with player-level predictions, actuals, errors, and confidence for detailed analysis
+            df: Output of _merge.
+
+        Returns:
+            Tuple of (metrics per tier, one row per player).
         """
         # Create 'tier' column based on confidence, and calculate error and absolute error
         df = df.copy() # Avoid SettingWithCopyWarning
@@ -275,14 +278,9 @@ class PostGameEvaluator(metaclass=SingletonMeta):
     # ------------------------------------------------------------------
 
     def run(self) -> None:
-        """
-        Execute the post-game evaluation process:
-        1. Load and filter data
-        2. Calculate fantasy points from boxscore
-        3. Merge predictions with actual fantasy points
-        4. Compute metrics by confidence tier
-        5. Save results to BigQuery or CSV
-        6. Send Discord alert if any tier breaches MAE thresholds
+        """Evaluate self.date: compare the predictions with the actual scores, save
+        the metrics, and send a Discord alert when a tier's MAE is above its
+        threshold.
         """
         try:
             logger.info(f"Starting post-game evaluation for {self.date}")

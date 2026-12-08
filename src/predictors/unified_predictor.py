@@ -1,8 +1,4 @@
-"""Unified prediction module for NBA player predictions.
-
-Supports making predictions for different targets (points, fantasy_points)
-using a consistent pipeline pattern.
-"""
+"""Predictor for every target (points, fantasy_points)."""
 
 import logging
 import datetime
@@ -46,19 +42,15 @@ logger = logging.getLogger(__name__)
 
 
 def check_artifact_schema(model: Any, encoder: Any) -> None:
-    """Refuse artifacts trained with the legacy "season" categorical feature.
-
-    Before game_type, "season" (gameId[1:3] + 2000, really the game type) was
-    one-hot encoded, and the opponent-position averages were grouped by that
-    value. Current features can't reproduce that space, so such a model would
-    silently predict from mismatched inputs.
+    """Refuse a model trained with the old "season" feature (before v0.7). Its
+    features can no longer be built, so it would predict from wrong inputs.
 
     Args:
-        model: The trained model (checked through its feature_name_).
-        encoder: The saved OneHotEncoder, or None.
+        model: Trained model, checked through feature_name_.
+        encoder: Saved OneHotEncoder, or None.
 
     Raises:
-        ValueError: If the encoder or the model expects a season category.
+        ValueError: If the encoder or the model uses a season column.
     """
     encoder_cols = [str(c) for c in getattr(encoder, "feature_names_in_", [])]
     model_cols = [str(c) for c in getattr(model, "feature_name_", [])]
@@ -74,14 +66,11 @@ class UnifiedPredictor(metaclass=SingletonMeta):
     """Unified predictor for both points and fantasy points predictions."""
 
     def __init__(self, target: str, save_mode: str, date: str, model_path: str) -> None:
-        """
-        Initialize the unified predictor.
-
-        Args:
-            target: Target variable ('points' or 'fantasy_points')
-            save_mode: Save mode ('local' or 'bq')
-            date: Prediction date in YYYY-MM-DD format
-            model_path: Path to trained model (file or directory)
+        """Args:
+            target: 'points' or 'fantasy_points'.
+            save_mode: 'local' or 'bq'.
+            date: Prediction date, YYYY-MM-DD.
+            model_path: Model directory or .pkl file.
         """
         # Validate target
         if target not in TARGET_CONFIGS:
@@ -118,11 +107,10 @@ class UnifiedPredictor(metaclass=SingletonMeta):
         logger.info(f"Initialized UnifiedPredictor for target: {target}")
 
     def read_data(self) -> Dict[str, pd.DataFrame]:
-        """
-        Read necessary data from storage.
+        """Read the tables needed for the predictions.
 
         Returns:
-            Dictionary containing loaded dataframes
+            dict of DataFrames.
         """
         logger.info("Loading data for predictions...")
         box = load_data(BoxscoreFileName, mode=self.save_mode)
@@ -140,15 +128,14 @@ class UnifiedPredictor(metaclass=SingletonMeta):
         }
 
     def get_future_games_players(self, data_map: dict) -> pd.DataFrame:
-        """
-        Get future games with player information for the specified date.
-        Players marked as unavailable in the availability table are excluded.
+        """List the players of tonight's games, without the players unlikely to play
+        (play probability below PREDICTION_EXCLUDE_THRESHOLD).
 
         Args:
-            data_map: Dictionary containing loaded dataframes
+            data_map: Output of read_data.
 
         Returns:
-            DataFrame with future games and player info
+            pd.DataFrame: One row per player-game.
         """
         all_schedule_df = data_map[ScheduleFileName]
         players_df = data_map[PlayersFileName]
@@ -236,17 +223,15 @@ class UnifiedPredictor(metaclass=SingletonMeta):
     def transform_data(
         self, data_map: dict, model: Any, encoder: Any = None
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
-        """
-        Transform data for predictions.
+        """Build tonight's features and predict.
 
         Args:
-            data_map: Dictionary containing loaded dataframes
-            model: Trained model
-            encoder: Encoder used during training (for consistent encoding)
+            data_map: Output of read_data.
+            model: Trained model.
+            encoder: Encoder saved with the model.
 
         Returns:
-            Tuple of (predictions_df, games_played_df) where games_played_df has
-            columns [personId, games_played] counted from historical boxscore.
+            Tuple of (predictions, games played per player).
         """
         logger.info("Transforming data for predictions...")
 
@@ -329,22 +314,17 @@ class UnifiedPredictor(metaclass=SingletonMeta):
         availability_df: pd.DataFrame,
         games_played_df: pd.DataFrame,
     ) -> None:
-        """
-        Compute confidence scores, clip negative predictions, then save.
+        """Add a confidence score, set negative predictions to 0, and save.
 
-        Confidence formula (all factors 0–1, product gives final score):
-          stability     = 1 - min(volatility / CONFIDENCE_MAX_VOLATILITY, 1.0)
-          sample_conf   = min(games_played / CONFIDENCE_SAMPLE_SIZE_CAP, 1.0)
-          confidence    = play_probability × stability × sample_conf
-
-        Confidence is set only on prediction rows (measure_prediction); volatility
-        rows carry NaN so consumers can ignore them.
+        confidence = play_probability × stability × sample, where
+        stability = 1 − min(volatility / CONFIDENCE_MAX_VOLATILITY, 1) and
+        sample = min(games_played / CONFIDENCE_SAMPLE_SIZE_CAP, 1).
+        Volatility rows have no confidence.
 
         Args:
-            predictions_df:  Wide DataFrame produced by transform_data() containing
-                             both prediction and volatility rows.
-            availability_df: Loaded availability table (may be empty).
-            games_played_df: DataFrame with [personId, games_played] from boxscore.
+            predictions_df: Output of transform_data.
+            availability_df: Availability table, may be empty.
+            games_played_df: personId and games_played.
         """
         logger.info(f"Persisting {self.target} predictions...")
 
@@ -414,9 +394,7 @@ class UnifiedPredictor(metaclass=SingletonMeta):
         logger.info("Predictions persisted successfully!")
 
     def run(self) ->None:
-        """
-        Execute complete prediction pipeline: read → transform → predict → persist.
-        """
+        """Read, predict and save."""
         try:
             logger.info(f"Starting prediction pipeline for {self.target}...")
 

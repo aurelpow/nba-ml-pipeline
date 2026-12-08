@@ -22,25 +22,19 @@ logger = logging.getLogger(__name__)
 
 def fixed_time_split(df: pd.DataFrame,
                      n_test_dates: int = TEST_SPLIT_GAME_DATES) -> Dict[str, Any]:
-    """
-    Fixed time-based split: the last `n_test_dates` game dates are the test set.
+    """Split by date: the last n_test_dates game dates are the test set. At least
+    one date is kept for training.
 
-    Replaces the old search over test sizes, which picked the split with the
-    best test R² (optimistic metrics, and test_samples jumped between runs).
-    At least one date is always kept for training.
-
-    The returned dict keeps the legacy metric columns read by the dashboard
-    (best_test_size, best_split_date, best_r2, best_rmse, split_date).
-    best_r2 / best_rmse are filled with the test metrics once the model is
-    evaluated (see UnifiedModelTrainer.run).
+    The result also fills the metric columns the dashboard reads
+    (best_test_size, best_split_date...). best_r2 and best_rmse are set once
+    the model is evaluated.
 
     Args:
-        df: preprocessed DataFrame with a game_date column
-        n_test_dates: number of most recent game dates in the test set
+        df: Preprocessed data with a game_date column.
+        n_test_dates: Number of game dates in the test set.
 
     Returns:
-        dict with keys: split_date, best_test_size, best_split_date,
-        best_r2, best_rmse
+        dict: split_date, best_test_size, best_split_date, best_r2, best_rmse.
     """
     unique_dates = np.sort(df['game_date'].unique())
     if len(unique_dates) < 2:
@@ -62,21 +56,18 @@ def fixed_time_split(df: pd.DataFrame,
 def tune_hyperparameters(X_train: pd.DataFrame, y_train: pd.Series,
                          n_iter: int = 20, cv_splits: int = 3,
                          alpha: Optional[float] = None) -> Dict[str, Any]:
-    """
-    Tune LightGBM hyperparameters using RandomizedSearchCV with time-series CV.
+    """Tune the LightGBM params with RandomizedSearchCV and TimeSeriesSplit.
 
     Args:
-        X_train: training features
-        y_train: training target
-        n_iter: number of random search iterations
-        cv_splits: number of time-series cross-validation splits
-        alpha: quantile level (e.g. 0.75). When provided the base estimator uses
-               objective='quantile' and tuning is scored with pinball loss.
-               When None, objective='regression' and RMSE scoring are used.
+        X_train: Training features.
+        y_train: Training target.
+        n_iter: Number of random search iterations.
+        cv_splits: Number of time-series folds.
+        alpha: Quantile, e.g. 0.5: quantile objective scored with the pinball
+            loss. None: regression objective scored with the RMSE.
 
     Returns:
-        dict with best hyperparameters (objective/alpha are NOT included —
-        they are fixed constants, not search dimensions)
+        dict: Best params, without objective and alpha.
     """
     logger.info(f"🎯 Tuning hyperparameters ({n_iter} iterations, {cv_splits}-fold TimeSeriesCV)...")
 
@@ -182,18 +173,17 @@ def train_model(X_train: pd.DataFrame, y_train: pd.Series,
 def evaluate_model(model: LGBMRegressor, 
                    X_test: pd.DataFrame, y_test: pd.Series,
                    X_train: pd.DataFrame, y_train: pd.Series) -> Dict[str, Any]:
-    """
-    Comprehensive model evaluation on train and test sets.
-    
+    """Compute the train and test metrics.
+
     Args:
-        model: trained model
-        X_test: test features
-        y_test: test target
-        X_train: train features (for overfitting check)
-        y_train: train target
-        
+        model: Trained model.
+        X_test: Test features.
+        y_test: Test target.
+        X_train: Train features.
+        y_train: Train target.
+
     Returns:
-        dict with train/test metrics
+        dict: Train and test metrics.
     """
     logger.info(f"📊 Evaluating model performance...")
     
@@ -280,22 +270,22 @@ def save_model_artifact(model: Any, metrics: Dict[str, Any],
                         scaler: Any = None, 
                         encoder: OneHotEncoder | None = None,
                         best_params: Optional[Dict[str, Any]] = None) -> None:
-    """
-    Save trained model, scaler, feature columns, and metrics to disk or GCS.
-    
+    """Save the model with its features, encoder, params and metrics, to disk
+    or GCS.
+
     Args:
-        model: trained model to save
-        metrics: evaluation metrics to save
-        feature_cols: list of feature columns
-        target: target variable name
-        key_stats: dictionary of key stats
-        categorical_cols: list of categorical columns
-        filepath: path where to save the model artifact
-        save_mode: save mode ('local' or 'bq')
-        scaler: optional scaler object
-        encoder: optional OneHotEncoder object
-        best_params: hyperparameters the model was trained with, reused by
-            later runs that skip tuning (see resolve_default_params)
+        model: Trained model.
+        metrics: Evaluation metrics.
+        feature_cols: Feature columns.
+        target: Target name.
+        key_stats: Key stats.
+        categorical_cols: Categorical columns.
+        filepath: Model directory.
+        save_mode: 'local' or 'bq'.
+        scaler: Optional scaler.
+        encoder: Optional fitted OneHotEncoder.
+        best_params: Params the model was trained with, reused by later runs
+            without tuning (see resolve_default_params).
     """
     # Define full filepath
     full_path = os.path.join(filepath, f"{target}_model.pkl")
@@ -332,16 +322,15 @@ def save_model_artifact(model: Any, metrics: Dict[str, Any],
 
 
 def load_model_artifact(model_path: str, target: str, mode: str) -> Any:
-    """
-    Load a model artifact from either local disk or GCS.
+    """Load a model from disk or GCS.
 
     Args:
-        model_path: local path or 'gs://bucket/obj' (can be directory or full .pkl path)
-        target: target variable name (e.g., 'points', 'fantasy_points')
-        mode: 'local' or 'bq' (if 'bq' and path is gs://, downloads from GCS)
+        model_path: Local path or gs:// path, a directory or a .pkl file.
+        target: Target name, e.g. 'fantasy_points'.
+        mode: 'local' or 'bq'.
 
     Returns:
-        The trained model object
+        The model.
     """
     # If model_path is a directory, append the target model filename
     if not model_path.endswith('.pkl'):

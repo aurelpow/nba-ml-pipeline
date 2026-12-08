@@ -1,31 +1,16 @@
-"""Backtest the fantasy_points model on past game days, locally.
+"""Backtest the fantasy_points model locally on past game days.
 
-Trains on data strictly before a cutoff date, then predicts every game day from
-the cutoff to the latest box score date, rebuilding the features each day from
-the data before that day only (same as the daily pipeline), and scores the
-players who played (minutes > 0) against their actual TTFL points.
+Trains on the games before a start date, predicts each game day after it with
+the data available that morning, and compares with the actual TTFL of the
+players who played. Reads CSV files from --data-dir and writes under
+--out-dir; never writes to BigQuery or GCS.
 
-Local only: reads CSVs from --data-dir, writes model artifacts and results under
---out-dir. Training metrics are not saved at all, and nothing is ever written to
-BigQuery or GCS (the training metrics writer is replaced by a guard that refuses
-any non-local mode).
-
-Usage (from the repository root):
-
-    # 1. One-time, read-only export of the raw tables (BigQuery -> CSV)
-    python scripts/backtest_fantasy.py export
-
-    # 2. Run one code version. --code-root selects the checkout whose code is
-    #    imported (default: this one), e.g. a temporary worktree of `dev`.
+    python scripts/backtest_fantasy.py export          # read-only export of the BigQuery tables
     python scripts/backtest_fantasy.py run --label new
-    python scripts/backtest_fantasy.py run --label old --code-root /tmp/dev-worktree
-
-    # 3. Compare the versions: prints the table and saves it as CSV
+    python scripts/backtest_fantasy.py run --label old --code-root /path/to/other/checkout
     python scripts/backtest_fantasy.py compare --labels old new
 
-    # Training window and retraining: train only on games from --train-from on,
-    # and retrain every N predicted game days (production retrains daily)
-    python scripts/backtest_fantasy.py run --label new_2y --train-from 2024-10-01 --retrain-every 7
+run options: --start / --end, --retrain-every N, --train-from, --tune.
 """
 
 import argparse
@@ -61,9 +46,9 @@ logger = logging.getLogger("backtest_fantasy")
 
 
 def read_table(data_dir: str, name: str) -> pd.DataFrame:
-    """Read an exported table with the values BigQuery returns: gameId is a
-    zero-padded string (older local CSVs stored it as an 8-digit integer) and
-    the boxscore slot of bench players is "" (read_csv would give NaN)."""
+    """Read an exported table with BigQuery's values: gameId as a 10-digit
+    string, and "" for the box score slot of bench players.
+    """
     path = os.path.join(data_dir, f"{name}.csv")
     if not os.path.exists(path):
         return pd.DataFrame()
@@ -76,7 +61,7 @@ def read_table(data_dir: str, name: str) -> pd.DataFrame:
 
 
 def export_tables(data_dir: str, project: str, dataset: str) -> None:
-    """Read-only export of the raw tables to CSV (BigQuery list_rows, no writes)."""
+    """Export the raw tables to CSV (read-only)."""
     from google.cloud import bigquery
 
     client = bigquery.Client(project=project)
@@ -89,8 +74,9 @@ def export_tables(data_dir: str, project: str, dataset: str) -> None:
 
 
 def schedule_from_boxscores(box: pd.DataFrame) -> pd.DataFrame:
-    """Rebuild the schedule from the box scores. nba_schedule_df only holds the
-    current season (WRITE_TRUNCATE), so past seasons need this."""
+    """Rebuild the schedule from the box scores. nba_schedule_df only has the
+    current season.
+    """
     sched = box[["gameId", "game_date", "home_team_id", "visitor_team_id"]].dropna()
     sched = sched.drop_duplicates("gameId").rename(
         columns={
@@ -108,16 +94,13 @@ def schedule_from_boxscores(box: pd.DataFrame) -> pd.DataFrame:
 def rosters_for_day(
     day_box: pd.DataFrame, players: pd.DataFrame, positions: pd.Series
 ) -> pd.DataFrame:
-    """Rosters for one past night: the players who played that night, on the
-    team they played for. nba_players_df is a snapshot of today's rosters, so
-    traded or departed players would otherwise be predicted for the wrong game
-    or not at all. Only these players are scored, and their features still use
-    earlier games only.
+    """Rosters of a past night: the players who played, on the team they played
+    for. nba_players_df only has today's rosters.
 
     Args:
-        day_box: That night's box score rows of players who played.
-        players: nba_players_df (roster positions).
-        positions: Fallback position per personId, from earlier box scores.
+        day_box: Box score rows of that night, players who played.
+        players: nba_players_df, for the listed positions.
+        positions: Box score slot of each player, for players with no listing.
 
     Returns:
         pd.DataFrame: person_id, player_slug, team_id, position.
@@ -147,7 +130,7 @@ def _use_code_root(code_root: str) -> None:
 
 
 def _local_only_writer(*args, **kwargs) -> None:
-    """Replaces save_database during the backtest: never write, refuse bq."""
+    """Replaces save_database: writes nothing and refuses bq."""
     mode = kwargs.get("mode", args[2] if len(args) > 2 else "bq")
     if mode != "local":
         raise RuntimeError(f"Backtest refuses to write with mode={mode!r}")
