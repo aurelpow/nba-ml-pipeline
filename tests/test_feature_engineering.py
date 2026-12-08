@@ -144,6 +144,37 @@ class TestFeatureEngineering(unittest.TestCase):
             {"p1": 2, "p2": 1},
         )
 
+    def test_position_group(self):
+        # The group comes from the listed position (players table), not the
+        # boxscore slot; the slot is only used for players with no listing.
+        # Bench slots are "" in BigQuery and NaN from local CSV.
+        n = 6
+        box = pd.DataFrame(
+            {
+                "gameId": [f"00223000{i:02d}" for i in range(n)],
+                "personId": ["p1", "p2", "p3", "p4", "p5", "p6"],
+                "teamId": ["t1"] * n,
+                "points": [10] * n,
+                "minutes": ["20:00"] * n,
+                "game_date": ["2023-01-01"] * n,
+                "home_team_id": ["t1"] * n,
+                "visitor_team_id": ["t2"] * n,
+                "possessions": [100] * n,
+                "position": ["F", "", np.nan, "C", "", np.nan],
+            }
+        )
+        adv = box[["gameId", "personId", "teamId"]].assign(offensive_rating=100)
+        players = pd.DataFrame(
+            {"person_id": ["p1", "p2", "p3"], "position": ["G", "C-F", "F-G"]}
+        )
+        df = preprocess_data(merge_data(box, adv, players))
+
+        # p1 starts in the F slot but is a guard; p2/p3 come off the bench;
+        # p4 has no listing and keeps his slot; p5/p6 (bench, no listing) are dropped
+        self.assertEqual(df["personId"].tolist(), ["p1", "p2", "p3", "p4"])
+        self.assertEqual(df["position_group"].tolist(), ["G", "C", "F", "C"])
+        self.assertEqual(df["position"].tolist(), ["F", "BENCH", "BENCH", "C"])
+
     def test_create_historical_features(self):
         df = merge_data(self.box, self.adv, self.players)
         df = preprocess_data(df)

@@ -5,10 +5,25 @@ from typing import List, Dict, Tuple, Any
 from numpy.typing import NDArray
 from sklearn.preprocessing import OneHotEncoder
 from common.utils import parse_minutes
-from common.constants import MIN_MINUTES_PER36
+from common.constants import MIN_MINUTES_PER36, POSITION_GROUPS
 from common.raw_columns import game_date_col, game_id_col, season_col
 
 logger = logging.getLogger(__name__)
+
+
+def position_group(listed: pd.Series, fallback: pd.Series) -> pd.Series:
+    """
+    Position group (G / F / C) from the player's listed position.
+
+    Args:
+        listed (pd.Series): Listed position from the players table (e.g. "G-F").
+        fallback (pd.Series): Value used where the listed position is missing
+            or unknown.
+
+    Returns:
+        pd.Series: Position group per row.
+    """
+    return listed.map(POSITION_GROUPS).fillna(fallback)
 
 # Keys of the opponent-position averages: shared by their groupby and the
 # merge back, so the two can't drift apart.
@@ -70,25 +85,16 @@ def preprocess_data(df: pd.DataFrame) -> pd.DataFrame:
     if "minutes" in df.columns:
         df["minutes"] = df["minutes"].apply(parse_minutes)
 
-    # fill NaN values in 'position' with 'BENCH'
+    # Boxscore slot of bench players: "" in BigQuery, NaN from local CSV -> 'BENCH'
     if "position" in df.columns:
-        df["position"] = df["position"].fillna("BENCH")
+        df["position"] = df["position"].replace("", np.nan).fillna("BENCH")
 
-    # Create a new column 'position_group' based on 'POSITION' and 'position'
+    # Position group from the listed position (players table), like at
+    # prediction time; the boxscore slot only for players with no listing
     if "position" in df.columns and "position_player" in df.columns:
-        df["position_group"] = df.apply(
-            lambda x: "G"
-            if x["position"] in ("G", "BENCH") and x["position_player"] in ("G", "G-F")
-            else "F"
-            if x["position"] in ("F", "BENCH")
-            and x["position_player"] in ("F", "F-G", "F-C")
-            else "C"
-            if x["position"] in ("C", "BENCH") and x["position_player"] in ("C", "C-F")
-            else x["position"],
-            axis=1,
-        )
+        df["position_group"] = position_group(df["position_player"], df["position"])
 
-        # Filter out players where position_group is still 'BENCH' (likely missing player info or deep bench)
+        # Bench players with no listed position have no group: drop them
         df = df[df["position_group"] != "BENCH"]  # type: ignore
 
     # Remove rows where the player did not play (DNP / inactive).

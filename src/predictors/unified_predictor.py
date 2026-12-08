@@ -38,6 +38,7 @@ from common.feature_engineering import (
     get_volatility,
     get_final_df,
     count_games_played,
+    position_group,
 )
 from common.raw_columns import season_col
 
@@ -215,15 +216,9 @@ class UnifiedPredictor(metaclass=SingletonMeta):
             specific_games_df["homeTeam_teamId"],
         )
 
-        # Add position group column (needed for fantasy)
-        specific_games_df["position_group"] = specific_games_df["position"].map(
-            lambda x: "G"
-            if x in ("G", "G-F")
-            else "F"
-            if x in ("F", "F-G", "F-C")
-            else "C"
-            if x in ("C", "C-F")
-            else x
+        # Position group from the listed position, as in training
+        specific_games_df["position_group"] = position_group(
+            specific_games_df["position"], specific_games_df["position"]
         )
 
         # Additional columns needed for feature engineering

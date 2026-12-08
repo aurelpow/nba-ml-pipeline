@@ -256,6 +256,21 @@ class TestPredictorTonightFeatures(unittest.TestCase):
         self.assertEqual(len(predictions), 2)
         self.assertEqual(predictions["opponentId"].iloc[0], T3)
 
+    def test_position_group(self):
+        # Same listed-position mapping as training (common.constants.POSITION_GROUPS)
+        players = pd.concat(
+            [_players()] * 3, ignore_index=True
+        ).assign(person_id=[1, 2, 3], position=["G-F", "F-C", "C-F"])
+        data_map = {
+            ScheduleFileName: _schedule(),
+            PlayersFileName: players,
+            AvailabilityFileName: pd.DataFrame(),
+        }
+        games = self.predictor.get_future_games_players(data_map)
+        self.assertEqual(
+            games.sort_values("person_id")["position_group"].tolist(), ["G", "F", "C"]
+        )
+
     def test_legacy_season_artifact(self):
         # Pre-game_type artifacts one-hot encoded "season": refuse them, either
         # through the encoder's input names or the model's feature names.

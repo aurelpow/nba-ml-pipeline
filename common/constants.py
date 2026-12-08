@@ -79,6 +79,16 @@ rolling_windows_points: list[int] = [5, 10, 20]
 # rolling means skip.
 MIN_MINUTES_PER36: float = 5
 
+# Listed position (players table) -> position group, at training and at
+# prediction time. The boxscore slot is a lineup position (2 G, 2 F, 1 C), not
+# the player's, and is unknown before the game, so it is only a fallback for
+# players missing from the players table.
+POSITION_GROUPS: dict[str, str] = {
+    "G": "G", "G-F": "G",
+    "F": "F", "F-G": "F", "F-C": "F",
+    "C": "C", "C-F": "C",
+}
+
 # Fixed time split for training metrics: the last N game dates are the test set.
 # Fixed (not chosen by test score) so daily runs are comparable and the offline
 # metrics are not optimistic. The served model is refit on all dates afterwards.
