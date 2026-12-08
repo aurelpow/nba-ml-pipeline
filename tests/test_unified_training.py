@@ -230,6 +230,7 @@ class TestUnifiedTraining(unittest.TestCase):
             self.assertEqual(trainer.key_stats, config["key_stats"])
             self.assertEqual(trainer.target_variable, config["target_variable"])
             self.assertEqual(trainer.target_computer_fn is None, config["target_computer_fn"] is None)
+            self.assertNotIn("subsample", DEFAULT_PARAMS[target])
         with self.assertRaises(ValueError):
             UnifiedModelTrainer("rebounds", "unused")
 

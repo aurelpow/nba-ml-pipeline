@@ -80,7 +80,7 @@ Data exported on 2026-12-07 (box scores since 2024-25), default hyperparameters,
 
 - **Old vs new.** The new code is better in every confidence tier.
 - **Bench slot.** The "new" rows read the bench slot as `NaN`, like the local CSV files. BigQuery returns `""`, which made bench players a position group of their own and added their games to the opponent averages: 1.1 MAE worse. With the listed position groups (C077), the result is the same for `""` and `NaN`. Since C079 the backtest reads `""`.
-- **Tuning.** At most 0.02 MAE better, for about 10 minutes per training, so the daily job does not tune. It picked `max_depth` 5, `num_leaves` 31, `learning_rate` 0.01, `colsample_bytree` 0.5 on both seasons, the other params at their default values (`subsample` differs, but has no effect without `subsample_freq`).
+- **Tuning.** At most 0.02 MAE better, for about 10 minutes per training, so the daily job does not tune. It picked `max_depth` 5, `num_leaves` 31, `learning_rate` 0.01, `colsample_bytree` 0.5 on both seasons, the other params at their default values. It also picked a `subsample` value, which had no effect: LightGBM ignores it without `subsample_freq`, so it was removed (C087).
 - **History.** Training on all seasons is slightly better than on the current season only, so the trainer keeps the full history.
 
 The notebook [ml_dev/notebooks/fantasy_points_eda.ipynb](../ml_dev/notebooks/fantasy_points_eda.ipynb) has the data exploration.

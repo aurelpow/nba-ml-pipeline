@@ -22,14 +22,14 @@ logger = logging.getLogger(__name__)
 # Functions named by TARGET_CONFIGS["target_computer_fn"]
 TARGET_COMPUTER_FNS = {None: None, "compute_fantasy_points": compute_fantasy_points}
 
-# Default hyperparameters for each target
+# Default hyperparameters for each target. No subsample: LightGBM ignores it
+# without subsample_freq.
 DEFAULT_PARAMS = {
     'points': {
         'n_estimators': 200,
         'learning_rate': 0.1,
         'max_depth': 7,
         'num_leaves': 31,
-        'subsample': 0.8,
         'colsample_bytree': 0.8
     },
     'fantasy_points': {
@@ -39,7 +39,6 @@ DEFAULT_PARAMS = {
         'learning_rate': 0.02,      # faster than 0.007 — quantile loss is noisy
         'max_depth': 7,             # shallower — less variance on non-smooth loss
         'num_leaves': 50,           # down from 63
-        'subsample': 0.7,
         'colsample_bytree': 0.6,
         'reg_alpha': 0.5,           # reduce L1 slightly
         'reg_lambda': 1.0,          # keep some L2
