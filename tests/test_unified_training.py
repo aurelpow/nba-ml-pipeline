@@ -8,7 +8,7 @@ import numpy as np
 from unittest.mock import patch
 from src.training.train import UnifiedModelTrainer, DEFAULT_PARAMS
 from common.model_utils import load_model_artifact, train_model, fixed_time_split
-from common.constants import TEST_SPLIT_GAME_DATES
+from common.constants import TEST_SPLIT_GAME_DATES, TARGET_CONFIGS
 from common.training_helpers import train_and_evaluate, resolve_default_params
 import joblib
 from common.io_utils import BoxscoreFileName, AdvancedBoxscoreFileName, PlayersFileName
@@ -221,6 +221,17 @@ class TestUnifiedTraining(unittest.TestCase):
         self.assertEqual(DEFAULT_PARAMS["fantasy_points"]["alpha"], 0.5)
         with self.assertRaises(ValueError):
             UnifiedModelTrainer("points", "unused", quantile_alpha=0.25)
+
+    def test_target_config(self):
+        """The trainer reads its settings from TARGET_CONFIGS, like the predictor."""
+        for target, config in TARGET_CONFIGS.items():
+            trainer = UnifiedModelTrainer(target, "unused")
+            self.assertEqual(trainer.rolling_windows, config["rolling_windows"])
+            self.assertEqual(trainer.key_stats, config["key_stats"])
+            self.assertEqual(trainer.target_variable, config["target_variable"])
+            self.assertEqual(trainer.target_computer_fn is None, config["target_computer_fn"] is None)
+        with self.assertRaises(ValueError):
+            UnifiedModelTrainer("rebounds", "unused")
 
     def test_reuse_params(self):
         """Without tuning, only tuned params of the previous artifact are reused."""

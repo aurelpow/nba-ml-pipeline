@@ -3,11 +3,7 @@
 import logging
 from typing import Dict, Any, Optional
 
-from common.constants import (
-    key_stats_points, categorical_cols_points, target_variable_points,
-    key_stats_fantasy, categorical_cols_fantasy, target_variable_fantasy,
-    rolling_windows_fantasy, FANTASY_QUANTILE_ALPHA
-)
+from common.constants import TARGET_CONFIGS, FANTASY_QUANTILE_ALPHA
 from common.training_helpers import (
     read_training_data,
     transform_data,
@@ -22,6 +18,9 @@ from src.targets.fantasy_points import compute_fantasy_points
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
+
+# Functions named by TARGET_CONFIGS["target_computer_fn"]
+TARGET_COMPUTER_FNS = {None: None, "compute_fantasy_points": compute_fantasy_points}
 
 # Default hyperparameters for each target
 DEFAULT_PARAMS = {
@@ -66,8 +65,8 @@ class UnifiedModelTrainer:
             quantile_alpha: Quantile of a quantile model, e.g. 0.25 for a floor
                 model. None keeps DEFAULT_PARAMS (0.5 for fantasy_points).
         """
-        if target not in ['points', 'fantasy_points']:
-            raise ValueError(f"Invalid target: {target}. Must be 'points' or 'fantasy_points'")
+        if target not in TARGET_CONFIGS:
+            raise ValueError(f"Invalid target: {target}. Must be one of {list(TARGET_CONFIGS)}")
         
         self.target = target
         self.save_mode = save_mode
@@ -84,20 +83,14 @@ class UnifiedModelTrainer:
                 raise ValueError(f"quantile_alpha must be in (0, 1), got {quantile_alpha}")
             self.default_params['alpha'] = quantile_alpha
         
-        # Configure target-specific settings
-        if target == 'points':
-            self.key_stats = key_stats_points
-            self.categorical_cols = categorical_cols_points
-            self.target_variable = target_variable_points
-            self.rolling_windows = [5, 10, 20]
-            self.target_computer_fn = None
-        else:  # fantasy_points
-            self.key_stats = key_stats_fantasy
-            self.categorical_cols = categorical_cols_fantasy
-            self.target_variable = target_variable_fantasy
-            self.rolling_windows = rolling_windows_fantasy
-            self.target_computer_fn = compute_fantasy_points
-        
+        # Same target settings as the predictor
+        config = TARGET_CONFIGS[target]
+        self.key_stats = config["key_stats"]
+        self.categorical_cols = config["categorical_cols"]
+        self.target_variable = config["target_variable"]
+        self.rolling_windows = config["rolling_windows"]
+        self.target_computer_fn = TARGET_COMPUTER_FNS[config["target_computer_fn"]]
+
         logger.info(f"Initialized UnifiedModelTrainer for target: {target}")
 
     def read(self) -> Dict[str, Any]:
