@@ -176,7 +176,7 @@ SAVE_MODE=bq                        # Always BigQuery mode
 SEASON=2026-27                      # NBA season
 SEASON_TYPE=Regular Season          # Season type
 TARGETS=points fantasy_points       # What to train
-TUNE_PARAMS=true|false              # Note: run_all.sh reads TUNE_HYPERPARAMETERS
+TUNE_PARAMS=true|false              # Hyperparameter tuning (read by run_all.sh)
 # Secrets: DISCORD_WEBHOOK_URL, NBA_PROXY_PASS, NBA_PROXY_USER
 ```
 

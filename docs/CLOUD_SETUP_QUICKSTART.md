@@ -166,7 +166,7 @@ Or update the job configuration directly in GCP to change targets or tuning:
 ```bash
 # Update existing job to change targets or tuning
 gcloud run jobs update nba-training-develop \
-  --set-env-vars="TARGET=points,TUNE_HYPERPARAMETERS=true" \
+  --update-env-vars="TARGETS=points,TUNE_PARAMS=true" \
   --region=${REGION}
 ```
 

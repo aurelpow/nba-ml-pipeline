@@ -293,7 +293,7 @@ docker run --rm \
   -e SEASON="2024-25" \
   -e SAVE_MODE="local" \
   -e MODEL_PATH="ml_dev/models/points_model.pkl" \
-  -e TUNE_HYPERPARAMETERS="false" \
+  -e TUNE_PARAMS="false" \
   nba_project_ml:latest
 ```
 
