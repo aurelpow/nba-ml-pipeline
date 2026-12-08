@@ -97,9 +97,11 @@ python main.py --process train \
 }
 ```
 
-With `tune_params=false`, the trainer reuses the tuned params stored in the previous
-artifact at the same model path and only falls back to these defaults when there is
-none (`objective` / `alpha` always come from the defaults). Run tuning weekly; see
+With `tune_params=false`, the trainer reuses the params stored in the previous
+artifact at the same model path if they came from a tuning run, and uses these
+defaults otherwise (no artifact, or an artifact trained on the defaults), so an
+edit here applies on the next untuned run. `objective` / `alpha` always come from
+the defaults. Run tuning weekly; see
 [fantasy_points_model.md](fantasy_points_model.md#reusing-tuned-hyperparameters-weekly-tuning).
 
 ## Train/Test Split and Refit

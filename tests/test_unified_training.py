@@ -223,7 +223,7 @@ class TestUnifiedTraining(unittest.TestCase):
             UnifiedModelTrainer("points", "unused", quantile_alpha=0.25)
 
     def test_reuse_params(self):
-        """Without tuning, the previous artifact's tuned params are reused."""
+        """Without tuning, only tuned params of the previous artifact are reused."""
         defaults = DEFAULT_PARAMS["fantasy_points"]
         prev_dir = os.path.join(self.temp_dir.name, "previous")
         os.makedirs(prev_dir)
@@ -234,12 +234,14 @@ class TestUnifiedTraining(unittest.TestCase):
         )
         self.assertEqual((params, source), (defaults, "default"))
 
-        # Previous artifact (new format, then legacy format with params only in
-        # metrics): tuned params reused, objective/alpha from current defaults
-        tuned = {"n_estimators": 123, "num_leaves": 7, "objective": "quantile", "alpha": 0.75}
+        # Tuned params (tuned directly, or reused from a tuned run) are reused,
+        # with objective/alpha from the current defaults. In the second case
+        # they are only in metrics, like older artifacts.
+        stored = {"n_estimators": 123, "num_leaves": 7, "objective": "quantile", "alpha": 0.75}
         for artifact in (
-            {"model": object(), "target": "fantasy_points", "best_params": tuned},
-            {"model": object(), "metrics": {"best_params": tuned}},
+            {"model": object(), "target": "fantasy_points", "best_params": stored,
+             "metrics": {"params_source": "tuned"}},
+            {"model": object(), "metrics": {"best_params": stored, "params_source": "previous_artifact"}},
         ):
             joblib.dump(artifact, os.path.join(prev_dir, "fantasy_points_model.pkl"))
             params, source = resolve_default_params(
@@ -250,20 +252,38 @@ class TestUnifiedTraining(unittest.TestCase):
             self.assertEqual(params["num_leaves"], 7)
             self.assertEqual(params["alpha"], 0.5)
 
-        # Two runs without tuning: the second reuses the first artifact's params
+        # Params an untuned run stored (or of unknown origin) are not reused
+        for metrics in ({"params_source": "default"}, {}):
+            artifact = {"model": object(), "target": "fantasy_points",
+                        "best_params": stored, "metrics": metrics}
+            joblib.dump(artifact, os.path.join(prev_dir, "fantasy_points_model.pkl"))
+            params, source = resolve_default_params(
+                prev_dir, "fantasy_points", "local", defaults
+            )
+            self.assertEqual((params, source), (defaults, "default"))
+
+        # Untuned runs: an edit to DEFAULT_PARAMS applies on the next run
         trainer, model_path = self._run_trainer("fantasy_points")
         artifact_file = os.path.join(model_path, "fantasy_points_model.pkl")
         first = joblib.load(artifact_file)
         self.assertEqual(first["best_params"], defaults)
         self.assertEqual(first["metrics"]["params_source"], "default")
 
-        first["best_params"] = {**defaults, "n_estimators": 50}
-        joblib.dump(first, artifact_file)
-        self._run_trainer("fantasy_points")
+        with patch.dict(DEFAULT_PARAMS["fantasy_points"], {"n_estimators": 60}):
+            self._run_trainer("fantasy_points")
         second = joblib.load(artifact_file)
-        self.assertEqual(second["metrics"]["params_source"], "previous_artifact")
-        self.assertEqual(second["best_params"]["n_estimators"], 50)
-        self.assertEqual(second["model"].get_params()["n_estimators"], 50)
+        self.assertEqual(second["metrics"]["params_source"], "default")
+        self.assertEqual(second["model"].get_params()["n_estimators"], 60)
+
+        # A tuned artifact is reused by the following untuned runs
+        second["best_params"] = {**defaults, "n_estimators": 50}
+        second["metrics"]["params_source"] = "tuned"
+        joblib.dump(second, artifact_file)
+        for _ in range(2):
+            self._run_trainer("fantasy_points")
+            reused = joblib.load(artifact_file)
+            self.assertEqual(reused["metrics"]["params_source"], "previous_artifact")
+            self.assertEqual(reused["model"].get_params()["n_estimators"], 50)
 
     def test_invalid_target_raises_error(self):
         """Test that invalid target raises ValueError."""

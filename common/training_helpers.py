@@ -20,6 +20,11 @@ from common.model_utils import (
 # always taken from the current DEFAULT_PARAMS, never from a previous artifact.
 FIXED_PARAM_KEYS: Tuple[str, ...] = ('objective', 'alpha')
 
+# params_source values whose best_params came from a tuning run (directly, or
+# reused from one). Only those are reused: an untuned run stores the defaults
+# it used, which must not shadow later edits to DEFAULT_PARAMS.
+TUNED_PARAM_SOURCES: Tuple[str, ...] = ('tuned', 'previous_artifact')
+
 logger = logging.getLogger(__name__)
 
 
@@ -145,10 +150,13 @@ def resolve_default_params(
     """
     Pick the hyperparameters for a run without tuning.
 
-    Reuses the tuned params stored in the previous model artifact at
-    model_path (if any), so tuning can run weekly instead of daily. The fixed
-    params (objective, alpha) always come from default_params, so changing
-    them in code takes effect even when old tuned params are reused.
+    Reuses the params stored in the previous model artifact at model_path
+    only if they came from tuning (params_source in TUNED_PARAM_SOURCES), so
+    tuning can run weekly instead of daily. An artifact trained on the
+    defaults, or with no params_source (older artifacts), gives the current
+    default_params, so edits to DEFAULT_PARAMS take effect on the next run.
+    The fixed params (objective, alpha) always come from default_params, so
+    changing them in code takes effect even when tuned params are reused.
 
     Args:
         model_path: Model path of the previous artifact (local dir or gs://)
@@ -168,9 +176,16 @@ def resolve_default_params(
         logger.info(f"No previous artifact to reuse params from ({e}); using defaults.")
         return dict(default_params), 'default'
 
-    previous = artifact.get('best_params') or (artifact.get('metrics') or {}).get('best_params')
+    metrics = artifact.get('metrics') or {}
+    previous = artifact.get('best_params') or metrics.get('best_params')
     if artifact.get('target') not in (None, target_variable) or not isinstance(previous, dict) or not previous:
         logger.info("Previous artifact has no usable best_params; using defaults.")
+        return dict(default_params), 'default'
+    if metrics.get('params_source') not in TUNED_PARAM_SOURCES:
+        logger.info(
+            f"Previous artifact params were not tuned "
+            f"(params_source={metrics.get('params_source')}); using defaults."
+        )
         return dict(default_params), 'default'
 
     params = {k: v for k, v in previous.items() if k not in FIXED_PARAM_KEYS}

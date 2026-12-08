@@ -64,7 +64,7 @@ The training pipeline uses the unified trainer in `src/training/train.py` (class
 
 ### Reusing tuned hyperparameters (weekly tuning)
 
-Tuning (20 iterations × 3 folds) is too slow to run every day. The artifact stores the `best_params` the model was trained with. A run with `--tune_params false` reads the previous artifact at the same `model_path` and reuses its params (artifacts from before v0.7 have them under `metrics['best_params']`), or falls back to `DEFAULT_PARAMS` when there is none. `objective` and `alpha` always come from the current `DEFAULT_PARAMS`, so a change of quantile applies even when old tuned params are reused.
+Tuning (20 iterations × 3 folds) is too slow to run every day. The artifact stores the `best_params` the model was trained with. A run with `--tune_params false` reads the previous artifact at the same `model_path` and reuses its params **only if they came from tuning**: `params_source` is `tuned`, or `previous_artifact` (reused from a tuned run). Otherwise it uses `DEFAULT_PARAMS`: when there is no artifact, when the previous run was untuned (`params_source = default`, its `best_params` are just the defaults of that day) or when the artifact has no `params_source`. So an edit to `DEFAULT_PARAMS` applies on the next untuned run, unless a tuned artifact is in place. `objective` and `alpha` always come from the current `DEFAULT_PARAMS`, so a change of quantile applies even when old tuned params are reused.
 
 Recommended schedule: run the training job with `TUNE_HYPERPARAMETERS=true` once a week (e.g. on Monday) and `false` on the other days. The job definitions and schedules are not changed by this; set the variable on a weekly execution or scheduler entry.
 

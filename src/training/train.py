@@ -181,8 +181,8 @@ class UnifiedModelTrainer:
                 feature_cols=self.feature_cols
             )
             
-            # 4. Train and evaluate. Without tuning, reuse the tuned params of
-            # the previous artifact (tuning is meant to run weekly).
+            # 4. Train and evaluate. Without tuning, reuse the previous
+            # artifact's params only if they came from tuning, else defaults.
             if tune_params:
                 params, params_source = self.default_params, 'tuned'
             else:
