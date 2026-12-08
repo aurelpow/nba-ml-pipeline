@@ -62,11 +62,11 @@ The training pipeline uses the unified trainer in `src/training/train.py` (class
 
 `model_training_metrics_df` keeps the columns the dashboard reads, now filled from the fixed split: `best_test_size` (test share of the dates), `best_split_date` = `split_date`, `best_r2` / `best_rmse` (test R² / RMSE). New nullable columns: `refit_on_full_data`, `full_samples` (train + test rows the served model was fit on) and `params_source` (`tuned`, `previous_artifact` or `default`). `train_samples` / `test_samples` / `test_*` describe the evaluation fit, not the served model.
 
-### Reusing tuned hyperparameters (weekly tuning)
+### Reusing tuned hyperparameters
 
-Tuning (20 iterations × 3 folds) is too slow to run every day. The artifact stores the `best_params` the model was trained with. A run with `--tune_params false` reads the previous artifact at the same `model_path` and reuses its params **only if they came from tuning**: `params_source` is `tuned`, or `previous_artifact` (reused from a tuned run). Otherwise it uses `DEFAULT_PARAMS`: when there is no artifact, when the previous run was untuned (`params_source = default`, its `best_params` are just the defaults of that day) or when the artifact has no `params_source`. So an edit to `DEFAULT_PARAMS` applies on the next untuned run, unless a tuned artifact is in place. `objective` and `alpha` always come from the current `DEFAULT_PARAMS`, so a change of quantile applies even when old tuned params are reused.
+Tuning (20 iterations × 3 folds) takes about 10 minutes. The artifact stores the `best_params` the model was trained with. A run with `--tune_params false` reads the previous artifact at the same `model_path` and reuses its params **only if they came from tuning**: `params_source` is `tuned`, or `previous_artifact` (reused from a tuned run). Otherwise it uses `DEFAULT_PARAMS`: when there is no artifact, when the previous run was untuned (`params_source = default`, its `best_params` are just the defaults of that day) or when the artifact has no `params_source`. So an edit to `DEFAULT_PARAMS` applies on the next untuned run, unless a tuned artifact is in place. `objective` and `alpha` always come from the current `DEFAULT_PARAMS`, so a change of quantile applies even when old tuned params are reused.
 
-Recommended schedule: run the training job with `TUNE_PARAMS=true` once a week (e.g. on Monday) and `false` on the other days. The job definitions and schedules are not changed by this; set the variable on a weekly execution or scheduler entry.
+Tuning is optional: in the backtest it gained at most 0.02 MAE over `DEFAULT_PARAMS` (see [Results](#results)), so the daily job runs with `TUNE_PARAMS=false`. To try new params, run the job once with `TUNE_PARAMS=true`; the following daily runs reuse them.
 
 **Usage:**
 ```bash
@@ -151,7 +151,7 @@ Same data and settings. Since C079 the backtest reads the bench slot as `""`, th
 | | new + tuning | 8.26 | +0.37 | 68.8 % | 0.633 | 0.453 |
 
 - **Bench slot.** Before C077, the `""` slot of bench players became a position group of its own, and their games went into the opponent / position averages. On BigQuery data this costs about 1.1 MAE and a −2.9 bias, so production was worse than the "new" rows above. With the listed position groups, the result is the same whether the slot is `""` or NaN.
-- **Tuning.** The first training is tuned (20 iterations × 3 folds, about 11 minutes) and the weekly retrains reuse those params, like the daily job. The gain is at most 0.02 MAE, within noise. `DEFAULT_PARAMS` are as good, so weekly tuning is not needed. Tuning picked `max_depth` 5, `num_leaves` 31, `learning_rate` 0.01, `n_estimators` 800, `min_child_samples` 40, `colsample_bytree` 0.5, `reg_alpha` 0.5, `reg_lambda` 1.0 on both seasons. Its `subsample` has no effect without `subsample_freq`.
+- **Tuning.** The first training is tuned (20 iterations × 3 folds, about 11 minutes) and the weekly retrains reuse those params, like the daily job. The gain is at most 0.02 MAE, within noise. `DEFAULT_PARAMS` are as good. Tuning picked `max_depth` 5, `num_leaves` 31, `learning_rate` 0.01, `n_estimators` 800, `min_child_samples` 40, `colsample_bytree` 0.5, `reg_alpha` 0.5, `reg_lambda` 1.0 on both seasons. Its `subsample` has no effect without `subsample_freq`.
 
 ## 📊 EDA & Analysis
 

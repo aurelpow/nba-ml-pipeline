@@ -101,8 +101,8 @@ With `tune_params=false`, the trainer reuses the params stored in the previous
 artifact at the same model path if they came from a tuning run, and uses these
 defaults otherwise (no artifact, or an artifact trained on the defaults), so an
 edit here applies on the next untuned run. `objective` / `alpha` always come from
-the defaults. Run tuning weekly; see
-[fantasy_points_model.md](fantasy_points_model.md#reusing-tuned-hyperparameters-weekly-tuning).
+the defaults. Tuning is optional: in the backtest it did not beat these defaults; see
+[fantasy_points_model.md](fantasy_points_model.md#reusing-tuned-hyperparameters).
 
 ## Train/Test Split and Refit
 
