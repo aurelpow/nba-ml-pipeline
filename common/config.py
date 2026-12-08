@@ -1,9 +1,5 @@
-"""
-Runtime environment configuration: the single source of truth for which GCP
-project, BigQuery datasets and model bucket a run uses.
-
-Values come from environment variables with prod-safe defaults, so a job that
-sets nothing behaves exactly like production did before the dev/prod split.
+"""Which GCP project, BigQuery datasets and model bucket a run uses, read
+from environment variables. The defaults are the production values.
 """
 
 import os
@@ -53,16 +49,14 @@ def _env_str(name: str, default: str) -> str:
 
 
 def get_config() -> PipelineConfig:
-    """Read the configuration from the environment.
-
-    Called on every use (it is cheap) so tests can patch ``os.environ``.
+    """Read the configuration from the environment, on every call so that tests
+    can patch os.environ.
 
     Returns:
-        PipelineConfig: The resolved configuration.
+        PipelineConfig: The configuration.
 
     Raises:
-        ValueError: If ENV is set to anything other than 'prod' or 'dev'. A typo
-            must never silently fall back to prod.
+        ValueError: If ENV is not 'prod' or 'dev'.
     """
     env = _env_str("ENV", ENV_PROD).lower()
     if env not in VALID_ENVS:
@@ -78,17 +72,15 @@ def get_config() -> PipelineConfig:
 
 
 def raw_writes_allowed(save_mode: str, config: PipelineConfig | None = None) -> bool:
-    """Whether a process that writes raw tables may run.
-
-    Only bq-mode runs in dev are blocked (local CSVs are each developer's own
-    copy), unless ALLOW_DEV_RAW_WRITES=true.
+    """Whether a process that writes raw tables may run. Only bq runs in dev are
+    blocked, unless ALLOW_DEV_RAW_WRITES=true.
 
     Args:
         save_mode: 'local' or 'bq'.
-        config: Configuration to check (defaults to ``get_config()``).
+        config: Configuration, get_config() by default.
 
     Returns:
-        bool: False when the process must be skipped.
+        bool: False if the process must be skipped.
     """
     config = config or get_config()
     if save_mode != "bq" or not config.is_dev:

@@ -9,13 +9,7 @@ from common.utils import build_proxy_url, call_nba_api_with_retry
 
 
 class NbaPlayersData(metaclass=SingletonMeta):
-    """
-    Simple process:
-    - Loop CommonTeamRoster(season, team_id) for all 30 teams
-    - Keep core columns (PLAYER_ID, TEAM_ID, POSITION, HEIGHT, WEIGHT, NUM)
-    - (Optional) Use CommonPlayerInfo per player if you ever want extra fields
-    - Save with save_database like your other processes
-    """
+    """Collect the players of the season (PlayerIndex)."""
 
     def __init__(
         self,
@@ -24,13 +18,11 @@ class NbaPlayersData(metaclass=SingletonMeta):
         proxy_user: str | None = None,
         proxy_pass: str | None = None,
     ) -> None:
-        """
-        Initialize the NBA players data for a given season
-            Args:
-                current_season (str) : The season to fetch players for, e.g., "2024-25"
-                save_mode (str): Where to save the output ('bq' or 'local')
-                proxy_user (str, optional): Proxy username if needed. Defaults to None.
-                proxy_user (str, optional): Proxy password if needed. Defaults to None.
+        """Args:
+            current_season (str): Season, e.g. "2026-27".
+            save_mode (str): 'local' or 'bq'.
+            proxy_user (str, optional): Proxy user name.
+            proxy_pass (str, optional): Proxy password.
         """
         self.current_season: str = current_season  # e.g., "2024-25"
         self.SAVE_MODE: str = save_mode
@@ -42,9 +34,7 @@ class NbaPlayersData(metaclass=SingletonMeta):
         print(f"[PROXY] players → {'enabled' if self.proxy else 'disabled (no creds)'}")
 
     def get_nba_players_index(self) -> pd.DataFrame:
-        """
-        Fetch NBA players data from the NBA stats API and clean it.
-        """
+        """Fetch and clean the players."""
         # Get a list of all NBA teams (each team is represented as a dictionary)
         print("Fetching Active NBA players data from API...")
         playerindex_df: pd.DataFrame = call_nba_api_with_retry(

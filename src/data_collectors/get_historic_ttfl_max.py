@@ -52,14 +52,9 @@ _LOG_TO_BOXSCORE_COLS: dict[str, str] = {
 
 
 class HistoricTtflMaxCollector(metaclass=SingletonMeta):
-    """
-    One-shot job: career-high TTFL score per player, split by regular season / playoffs,
-    over all seasons *before* the current one (the current season is already in the
-    boxscore table). Replaces the Power BI / Power Query loop over stats.nba.com.
-
-    Uses LeagueGameLog (one call returns every player's games for a season), so the cost is
-    2 API calls per season. Only players present in the players table are kept.
-    Not part of scripts/run_all.sh — run it manually once.
+    """One-shot job: career-high TTFL of each player, regular season and playoffs
+    apart, over the seasons before current_season (the current season is in the
+    box score table). Two LeagueGameLog calls per season. Not part of run_all.sh.
     """
 
     def __init__(
@@ -69,12 +64,11 @@ class HistoricTtflMaxCollector(metaclass=SingletonMeta):
         proxy_user: str | None = None,
         proxy_pass: str | None = None,
     ) -> None:
-        """
-        Args:
-            current_season (str): format "YYYY-YY"; seasons strictly before it are processed
-            save_mode (str): 'local' or 'bq'
-            proxy_user (str, optional): Proxy username if needed. Defaults to None.
-            proxy_pass (str, optional): Proxy password if needed. Defaults to None.
+        """Args:
+            current_season (str): Season, e.g. "2026-27"; earlier seasons are fetched.
+            save_mode (str): 'local' or 'bq'.
+            proxy_user (str, optional): Proxy user name.
+            proxy_pass (str, optional): Proxy password.
         """
         self.current_season: str = current_season
         self.current_season_year: int = int(current_season.split("-")[0])
@@ -92,10 +86,10 @@ class HistoricTtflMaxCollector(metaclass=SingletonMeta):
         return f"{start_year}-{str(start_year + 1)[-2:]}"
 
     def get_players(self) -> pd.DataFrame:
-        """
-        Load the players table and keep the columns needed to bound the season range.
+        """Players and their first season.
+
         Returns:
-            pd.DataFrame: person_id and from_year, one row per player
+            pd.DataFrame: person_id and from_year.
         """
         players_df: pd.DataFrame = load_data(PlayersFileName, mode=self.SAVE_MODE)
         if players_df is None or players_df.empty:
@@ -105,13 +99,14 @@ class HistoricTtflMaxCollector(metaclass=SingletonMeta):
         return players_df[[person_id_col, "from_year"]].dropna()
 
     def fetch_season_log(self, season: str, season_type: str) -> pd.DataFrame:
-        """
-        Fetch every player game log of one season and season type.
+        """Every player's games of a season and season type.
+
         Args:
-            season (str): format "YYYY-YY"
-            season_type (str): 'Regular Season' or 'Playoffs'
+            season (str): e.g. "2024-25".
+            season_type (str): 'Regular Season' or 'Playoffs'.
+
         Returns:
-            pd.DataFrame: raw LeagueGameLog rows (empty when the season type did not exist)
+            pd.DataFrame: LeagueGameLog rows, empty if there were no such games.
         """
         return call_nba_api_with_retry(
             lambda: leaguegamelog.LeagueGameLog(
@@ -129,15 +124,16 @@ class HistoricTtflMaxCollector(metaclass=SingletonMeta):
     def best_games(
         self, log_df: pd.DataFrame, player_ids: set[int], season: str, season_type: str
     ) -> pd.DataFrame:
-        """
-        Reduce a season log to each player's best TTFL game.
+        """Each player's best TTFL game of a season log.
+
         Args:
-            log_df (pd.DataFrame): raw LeagueGameLog rows
-            player_ids (set[int]): players to keep
-            season (str): format "YYYY-YY", stored on the result
-            season_type (str): stored on the result
+            log_df (pd.DataFrame): LeagueGameLog rows.
+            player_ids (set[int]): Players to keep.
+            season (str): Season, saved with the result.
+            season_type (str): Season type, saved with the result.
+
         Returns:
-            pd.DataFrame: one row per player
+            pd.DataFrame: One row per player.
         """
         log_df = log_df[log_df["PLAYER_ID"].isin(player_ids)].rename(
             columns=_LOG_TO_BOXSCORE_COLS
@@ -178,12 +174,13 @@ class HistoricTtflMaxCollector(metaclass=SingletonMeta):
         ]
 
     def compute(self) -> pd.DataFrame:
-        """
-        Loop over all past seasons and keep the career-high per player and season type.
+        """Career high of each player and season type, over all past seasons.
+
         Returns:
-            pd.DataFrame: one row per (personId, season_type)
+            pd.DataFrame: One row per personId and season_type.
+
         Raises:
-            RuntimeError: if any season failed — nothing should be persisted from a partial run
+            RuntimeError: If a season failed, so that a partial result is never saved.
         """
         players_df: pd.DataFrame = self.get_players()
         player_ids: set[int] = set(players_df[person_id_col].astype(int))

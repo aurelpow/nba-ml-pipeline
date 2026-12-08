@@ -1,6 +1,4 @@
-"""
-This module contains common utility constants for NBA data processing.
-"""
+"""Settings of the pipeline: targets, features, thresholds, tiers."""
 
 # Nba api timeout
 nba_api_timeout: int = 60  # increased from 20 – proxy adds latency

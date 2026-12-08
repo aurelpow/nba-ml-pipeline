@@ -16,18 +16,15 @@ from common.raw_columns import (
  )
 
 def compute_fantasy_points(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Compute Fantasy Points based on TTFL (TrashTalk Fantasy League) formula.
-    
-    Formula:
-    FantasyPoints = PTS + REB + AST + STL + BLK + FGM + 3PM + FTM 
-                    - TOV - (FGA - FGM) - (3PA - 3PM) - (FTA - FTM)
-    
+    """Add the TTFL score:
+    PTS + REB + AST + STL + BLK + FGM + 3PM + FTM − TOV − (FGA − FGM)
+    − (3PA − 3PM) − (FTA − FTM).
+
     Args:
-        df (pd.DataFrame): DataFrame containing basic boxscore stats.
-        
+        df (pd.DataFrame): Box scores.
+
     Returns:
-        pd.DataFrame: DataFrame with 'fantasy_points' column added.
+        pd.DataFrame: Box scores with fantasy_points.
     """
     # Ensure required columns exist
     required_cols: list[str] = [points_col, rebounds_total_col, assists_col, steals_col, blocks_col, turnovers_col, 

@@ -1,1 +1,1 @@
-"""Data collection modules for fetching NBA statistics from various sources."""
+"""Collectors: NBA API and injury report."""
