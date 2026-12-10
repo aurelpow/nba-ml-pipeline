@@ -81,10 +81,10 @@ log "✅ Finished post_evaluation"
 # ── 3. Games gate ─────────────────────────────────────────────────────────────
 # Exit code 2 = no games for DATE → nothing to collect, train, or predict.
 log "➡️ Checking if games are scheduled for $DATE..."
-set +e
-python main.py -p check_games_scheduled -d "$DATE" -sm "$SAVE_MODE"
-GAMES_RC=$?
-set -e
+# Run it in an || list: the ERR trap fires on any failing command, even with
+# set +e, and would turn exit code 2 into a failure.
+GAMES_RC=0
+python main.py -p check_games_scheduled -d "$DATE" -sm "$SAVE_MODE" || GAMES_RC=$?
 
 if [ "$GAMES_RC" -eq 2 ]; then
   log "⏭️  No games for $DATE — skipping data collection, training, and predictions."
