@@ -1,6 +1,7 @@
 """Helpers: NBA API calls with retries and proxy, minutes parsing."""
 
 import time
+import json
 import logging
 import pandas as pd
 import numpy as np
@@ -76,6 +77,9 @@ def call_nba_api_with_retry(
                     "Read timed out",
                 )
             )
+            # An empty or non-JSON body (the API sometimes answers a blocked
+            # request this way) fails in json.loads with JSONDecodeError.
+            transient = transient or isinstance(exc, json.JSONDecodeError)
             if not transient or attempt == max_retries:
                 logger.error("[retry] Non-retryable or max retries reached: %s", exc)
                 raise
