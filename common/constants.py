@@ -1,6 +1,4 @@
-"""
-This module contains common utility constants for NBA data processing.
-"""
+"""Settings of the pipeline: targets, features, thresholds, tiers."""
 
 # Nba api timeout
 nba_api_timeout: int = 60  # increased from 20 – proxy adds latency
@@ -27,7 +25,9 @@ key_stats_points: dict[str, str] = {
 }
 
 # Categorical features for points ML models
-categorical_cols_points: list[str] = ["is_home", "season"]
+# game_type: regular / playoffs / playin (from gameId). The real `season` is not
+# a categorical feature: one-hot encoding it would make a new season all zeros.
+categorical_cols_points: list[str] = ["is_home", "game_type"]
 
 # target variable for points ML models
 target_variable_points: str = "points"
@@ -59,13 +59,38 @@ key_stats_fantasy: dict[str, str] = {
 
 
 # Categorical features for fantasy ML models
-categorical_cols_fantasy: list[str] = ["is_home", "season", "position_group"]
+categorical_cols_fantasy: list[str] = ["is_home", "game_type", "position_group"]
 
 # target variable for fantasy ML models
 target_variable_fantasy: str = "fantasy_points"
+# Quantile predicted by the fantasy model (LightGBM quantile objective, pinball
+# loss). 0.5 = median: an unbiased central prediction. 0.75 built in an upward
+# bias of about +5 TTFL points. Floor / ceiling models can be trained with 0.25 /
+# 0.75 via UnifiedModelTrainer(quantile_alpha=...), saved to another model_path.
+FANTASY_QUANTILE_ALPHA: float = 0.5
 # Rolling windows for fantasy ML models
 rolling_windows_fantasy: list[int] = [3, 7, 15, 30]
 rolling_windows_points: list[int] = [5, 10, 20]
+
+# Per-36 stats are only computed for appearances of at least this many minutes
+# (2 points in 1 minute would be 72 per 36). Shorter ones get NaN, which the
+# rolling means skip.
+MIN_MINUTES_PER36: float = 5
+
+# Listed position (players table) -> position group, at training and at
+# prediction time. The boxscore slot is a lineup position (2 G, 2 F, 1 C), not
+# the player's, and is unknown before the game, so it is only a fallback for
+# players missing from the players table.
+POSITION_GROUPS: dict[str, str] = {
+    "G": "G", "G-F": "G",
+    "F": "F", "F-G": "F", "F-C": "F",
+    "C": "C", "C-F": "C",
+}
+
+# Fixed time split for training metrics: the last N game dates are the test set.
+# Fixed (not chosen by test score) so daily runs are comparable and the offline
+# metrics are not optimistic. The served model is refit on all dates afterwards.
+TEST_SPLIT_GAME_DATES: int = 30
 
 # Measure types for predictions output (narrow format)
 MEASURE_PREDICTED_POINTS: int = 1

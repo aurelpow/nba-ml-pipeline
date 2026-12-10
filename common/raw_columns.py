@@ -1,7 +1,4 @@
-"""
- Centralized column-name constants used across raw NBA API tables and pipeline outputs.
- These constants help avoid hardcoding column strings (e.g., camelCase vs snake_case) throughout the codebase.
- """
+"""Column names of the tables, to import instead of writing the strings."""
 
 # ID columns
 game_id_col: str = "gameId"

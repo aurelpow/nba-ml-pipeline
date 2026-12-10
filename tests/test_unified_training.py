@@ -6,7 +6,11 @@ import tempfile
 import pandas as pd
 import numpy as np
 from unittest.mock import patch
-from src.training.train import UnifiedModelTrainer
+from src.training.train import UnifiedModelTrainer, DEFAULT_PARAMS
+from common.model_utils import load_model_artifact, train_model, fixed_time_split
+from common.constants import TEST_SPLIT_GAME_DATES, TARGET_CONFIGS
+from common.training_helpers import train_and_evaluate, resolve_default_params
+import joblib
 from common.io_utils import BoxscoreFileName, AdvancedBoxscoreFileName, PlayersFileName
 
 
@@ -58,6 +62,62 @@ def _make_mock_data():
         }
     )
     return box, adv, players
+
+
+class TestRefit(unittest.TestCase):
+    """The served model is refit on train + test after evaluation."""
+
+    def test_refit(self):
+        rng = np.random.default_rng(0)
+        X = pd.DataFrame(rng.normal(size=(120, 3)), columns=["a", "b", "c"])
+        y = pd.Series(X["a"] * 3 + rng.normal(size=120))
+        X_train, X_test, y_train, y_test = X[:90], X[90:], y[:90], y[90:]
+        params = {"n_estimators": 10, "num_leaves": 4}
+
+        with patch(
+            "common.training_helpers.train_model", wraps=train_model
+        ) as mock_train:
+            model, metrics = train_and_evaluate(
+                X_train, y_train, X_test, y_test,
+                tune_params=False, default_params=params,
+            )
+
+        # First fit on train only (metrics), then on all 120 rows (served model)
+        fitted_sizes = [len(c.args[0]) for c in mock_train.call_args_list]
+        self.assertEqual(fitted_sizes, [90, 120])
+        self.assertEqual(metrics["test_samples"], 30)
+        self.assertEqual(metrics["train_samples"], 90)
+        self.assertTrue(metrics["refit_on_full_data"])
+        self.assertEqual(metrics["full_samples"], 120)
+
+        with patch(
+            "common.training_helpers.train_model", wraps=train_model
+        ) as mock_train:
+            _, metrics = train_and_evaluate(
+                X_train, y_train, X_test, y_test,
+                tune_params=False, default_params=params, refit_full=False,
+            )
+        self.assertEqual(mock_train.call_count, 1)
+        self.assertFalse(metrics["refit_on_full_data"])
+
+
+class TestFixedSplit(unittest.TestCase):
+    """The last TEST_SPLIT_GAME_DATES game dates are the test set."""
+
+    def test_fixed_split(self):
+        dates = pd.date_range("2025-10-21", periods=100)
+        df = pd.DataFrame({"game_date": np.repeat(dates, 3)})
+
+        info = fixed_time_split(df)
+        self.assertEqual(TEST_SPLIT_GAME_DATES, 30)
+        self.assertEqual(info["split_date"], dates[-30])
+        self.assertEqual(info["best_split_date"], dates[-30])
+        self.assertAlmostEqual(info["best_test_size"], 0.30)
+        self.assertIsNone(info["best_r2"])
+
+        # Short history: at least one date stays in train
+        info = fixed_time_split(df[df["game_date"] < dates[10]])
+        self.assertEqual(info["split_date"], dates[1])
 
 
 class TestUnifiedTraining(unittest.TestCase):
@@ -116,6 +176,126 @@ class TestUnifiedTraining(unittest.TestCase):
         trainer, model_path = self._run_trainer("fantasy_points")
         self.assertTrue(os.path.exists(model_path))
         self.assertTrue(len(trainer.feature_cols) > 0)
+
+        # The fitted encoder is saved with the model, so inference encodes
+        # categoricals exactly like training
+        # save_model_artifact treats model_path as a directory
+        artifact = load_model_artifact(
+            os.path.join(model_path, "fantasy_points_model.pkl"),
+            "fantasy_points",
+            mode="local",
+        )
+        self.assertIsNotNone(artifact["encoder"])
+        self.assertIs(type(artifact["encoder"]), type(trainer.encoder))
+
+    def test_metrics_columns(self):
+        """Legacy dashboard columns are still written, from the fixed split."""
+        self._run_trainer("fantasy_points")
+        metrics = pd.read_csv("databases/model_training_metrics_df.csv")
+        for col in ["best_test_size", "best_split_date", "best_r2", "best_rmse",
+                    "split_date", "refit_on_full_data", "full_samples"]:
+            self.assertIn(col, metrics.columns)
+        row = metrics.iloc[-1]
+        self.assertEqual(row["best_split_date"], row["split_date"])
+        self.assertAlmostEqual(row["best_r2"], row["test_r2"])
+        self.assertAlmostEqual(row["best_rmse"], row["test_rmse"])
+        self.assertEqual(row["full_samples"], row["train_samples"] + row["test_samples"])
+
+    def test_quantile_alpha(self):
+        """Fantasy model predicts the median by default; alpha is configurable."""
+        self.assertEqual(DEFAULT_PARAMS["fantasy_points"]["objective"], "quantile")
+        self.assertEqual(DEFAULT_PARAMS["fantasy_points"]["alpha"], 0.5)
+
+        trainer, model_path = self._run_trainer("fantasy_points")
+        artifact = load_model_artifact(
+            os.path.join(model_path, "fantasy_points_model.pkl"),
+            "fantasy_points",
+            mode="local",
+        )
+        params = artifact["model"].get_params()
+        self.assertEqual((params["objective"], params["alpha"]), ("quantile", 0.5))
+        self.assertIsNotNone(artifact["metrics"]["test_pinball"])
+
+        floor = UnifiedModelTrainer("fantasy_points", "unused", quantile_alpha=0.25)
+        self.assertEqual(floor.default_params["alpha"], 0.25)
+        self.assertEqual(DEFAULT_PARAMS["fantasy_points"]["alpha"], 0.5)
+        with self.assertRaises(ValueError):
+            UnifiedModelTrainer("points", "unused", quantile_alpha=0.25)
+
+    def test_target_config(self):
+        """The trainer reads its settings from TARGET_CONFIGS, like the predictor."""
+        for target, config in TARGET_CONFIGS.items():
+            trainer = UnifiedModelTrainer(target, "unused")
+            self.assertEqual(trainer.rolling_windows, config["rolling_windows"])
+            self.assertEqual(trainer.key_stats, config["key_stats"])
+            self.assertEqual(trainer.target_variable, config["target_variable"])
+            self.assertEqual(trainer.target_computer_fn is None, config["target_computer_fn"] is None)
+            self.assertNotIn("subsample", DEFAULT_PARAMS[target])
+        with self.assertRaises(ValueError):
+            UnifiedModelTrainer("rebounds", "unused")
+
+    def test_reuse_params(self):
+        """Without tuning, only tuned params of the previous artifact are reused."""
+        defaults = DEFAULT_PARAMS["fantasy_points"]
+        prev_dir = os.path.join(self.temp_dir.name, "previous")
+        os.makedirs(prev_dir)
+
+        # No previous artifact: defaults
+        params, source = resolve_default_params(
+            prev_dir, "fantasy_points", "local", defaults
+        )
+        self.assertEqual((params, source), (defaults, "default"))
+
+        # Tuned params (tuned directly, or reused from a tuned run) are reused,
+        # with objective/alpha from the current defaults. In the second case
+        # they are only in metrics, like older artifacts.
+        stored = {"n_estimators": 123, "num_leaves": 7, "objective": "quantile", "alpha": 0.75}
+        for artifact in (
+            {"model": object(), "target": "fantasy_points", "best_params": stored,
+             "metrics": {"params_source": "tuned"}},
+            {"model": object(), "metrics": {"best_params": stored, "params_source": "previous_artifact"}},
+        ):
+            joblib.dump(artifact, os.path.join(prev_dir, "fantasy_points_model.pkl"))
+            params, source = resolve_default_params(
+                prev_dir, "fantasy_points", "local", defaults
+            )
+            self.assertEqual(source, "previous_artifact")
+            self.assertEqual(params["n_estimators"], 123)
+            self.assertEqual(params["num_leaves"], 7)
+            self.assertEqual(params["alpha"], 0.5)
+
+        # Params an untuned run stored (or of unknown origin) are not reused
+        for metrics in ({"params_source": "default"}, {}):
+            artifact = {"model": object(), "target": "fantasy_points",
+                        "best_params": stored, "metrics": metrics}
+            joblib.dump(artifact, os.path.join(prev_dir, "fantasy_points_model.pkl"))
+            params, source = resolve_default_params(
+                prev_dir, "fantasy_points", "local", defaults
+            )
+            self.assertEqual((params, source), (defaults, "default"))
+
+        # Untuned runs: an edit to DEFAULT_PARAMS applies on the next run
+        trainer, model_path = self._run_trainer("fantasy_points")
+        artifact_file = os.path.join(model_path, "fantasy_points_model.pkl")
+        first = joblib.load(artifact_file)
+        self.assertEqual(first["best_params"], defaults)
+        self.assertEqual(first["metrics"]["params_source"], "default")
+
+        with patch.dict(DEFAULT_PARAMS["fantasy_points"], {"n_estimators": 60}):
+            self._run_trainer("fantasy_points")
+        second = joblib.load(artifact_file)
+        self.assertEqual(second["metrics"]["params_source"], "default")
+        self.assertEqual(second["model"].get_params()["n_estimators"], 60)
+
+        # A tuned artifact is reused by the following untuned runs
+        second["best_params"] = {**defaults, "n_estimators": 50}
+        second["metrics"]["params_source"] = "tuned"
+        joblib.dump(second, artifact_file)
+        for _ in range(2):
+            self._run_trainer("fantasy_points")
+            reused = joblib.load(artifact_file)
+            self.assertEqual(reused["metrics"]["params_source"], "previous_artifact")
+            self.assertEqual(reused["model"].get_params()["n_estimators"], 50)
 
     def test_invalid_target_raises_error(self):
         """Test that invalid target raises ValueError."""

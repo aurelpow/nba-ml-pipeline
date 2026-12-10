@@ -1,24 +1,7 @@
-"""
-Injury Status Normalizer
-========================
-Converts the raw status strings found in the official NBA injury report PDF into
-a canonical five-level scale and assigns each player a *play probability* for
-their next scheduled game.
+"""Turn injury report statuses into a play probability.
 
-Canonical statuses (from most to least certain to sit out):
-    Out          → 0.02   (near-certain DNP)
-    Doubtful     → 0.15   (very unlikely to play)
-    Questionable → 0.50   (coin-flip)
-    Probable     → 0.85   (very likely to play)
-    Available    → 0.97   (essentially certain to play)
-
-Any raw string that cannot be mapped defaults to "Questionable" / 0.50.
-
-Public API
-----------
-    normalize_status(raw_status: str) -> str
-    play_probability(canonical_status: str) -> float
-    normalize_report(df: pd.DataFrame) -> pd.DataFrame
+Out 0.02, Doubtful 0.15, Questionable 0.50, Probable 0.85, Available 0.97
+(AVAILABILITY_PLAY_PROBABILITY). Unknown statuses count as Questionable.
 """
 
 import re
@@ -35,19 +18,15 @@ from common.constants import (
 
 
 def normalize_status(raw_status: str) -> str:
-    """
-    Map a raw PDF status string to one of the five canonical statuses.
-
-    The mapping is fuzzy: it first tries an exact lookup (case-insensitive),
-    then falls back to substring / regex matching defined in
-    ``AVAILABILITY_STATUS_MAP``.
+    """Map a status from the PDF to Out, Doubtful, Questionable, Probable or
+    Available: exact match first, then the patterns of
+    AVAILABILITY_STATUS_MAP. Unknown values give Questionable.
 
     Args:
-        raw_status: Raw string as parsed from the PDF (e.g. "OUT", "GTD",
-                    "QUESTIONABLE", "DNP – rest", …).
+        raw_status: Status from the PDF, e.g. "OUT" or "GTD".
 
     Returns:
-        One of: "Out", "Doubtful", "Questionable", "Probable", "Available".
+        The status.
     """
     if not isinstance(raw_status, str) or not raw_status.strip():
         return "Questionable"
@@ -67,15 +46,13 @@ def normalize_status(raw_status: str) -> str:
 
 
 def play_probability(canonical_status: str) -> float:
-    """
-    Return the prior probability that a player with *canonical_status* will
-    play in their next game.
+    """Probability that a player with this status plays the next game.
 
     Args:
-        canonical_status: One of the five canonical status strings.
+        canonical_status: Output of normalize_status.
 
     Returns:
-        Float in [0, 1].
+        float between 0 and 1.
     """
     return AVAILABILITY_PLAY_PROBABILITY.get(canonical_status, 0.50)
 
@@ -86,23 +63,14 @@ def play_probability(canonical_status: str) -> float:
 
 
 def normalize_report(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Apply status normalization and play-probability assignment to a raw
-    injury report DataFrame produced by ``InjuryReportCollector``.
-
-    Input columns expected:
-        report_date, matchup, team, player_name, status, reason
-
-    Added / modified columns:
-        status          → overwritten with canonical value
-        raw_status      → original value preserved here
-        play_probability → float [0,1]
+    """Add the status and play probability to an injury report. The original
+    status is kept in raw_status.
 
     Args:
-        df: Raw injury report DataFrame.
+        df: Output of InjuryReportCollector.
 
     Returns:
-        Enriched DataFrame with canonical status + play probability columns.
+        The report with status, raw_status and play_probability.
     """
     if df.empty:
         return df.copy()

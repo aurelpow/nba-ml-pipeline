@@ -1,6 +1,6 @@
 # Jenkins CI/CD Setup for NBA ML Project
 
-Step-by-step guide to run Jenkins locally and have it test, build and deploy the pipeline to Google Cloud Run. For a conceptual overview (architecture, production alternatives, troubleshooting) see [jenkins/README.md](../jenkins/README.md).
+How to run Jenkins locally so that it tests, builds and deploys the pipeline to Cloud Run.
 
 ## What the pipeline does
 
@@ -61,7 +61,7 @@ Jenkins should authenticate with a dedicated service account, not your user acco
 PROJECT_ID=ml-nba-project            # value of PROJECT_ID in gcp_config.sh
 SA_NAME=jenkins-ci
 SA_EMAIL=${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com
-RUNTIME_SA=<SERVICE_ACCOUNT from gcp_config.sh>   # the account the Cloud Run Job runs as
+RUNTIME_SA=<PROD_SERVICE_ACCOUNT or DEV_SERVICE_ACCOUNT from gcp_config.sh>   # the account the job runs as
 BUCKET=<BUCKET_NAME from gcp_config.sh>           # Cloud Build source bucket
 
 # 1. Create the service account
@@ -86,7 +86,9 @@ gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
 gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
   --member="serviceAccount:$SA_EMAIL" --role=roles/storage.legacyBucketReader
 
-# 4. Allow Jenkins to deploy Cloud Run Jobs that run as the runtime account
+# 4. Allow Jenkins to deploy Cloud Run Jobs that run as the runtime account.
+#    Terraform already grants this on nba-pipeline-prod and nba-pipeline-dev
+#    (jenkins_deployers in infra/envs/*/variables.tf); only needed for another account.
 gcloud iam service-accounts add-iam-policy-binding $RUNTIME_SA \
   --project=$PROJECT_ID \
   --member="serviceAccount:$SA_EMAIL" --role=roles/iam.serviceAccountUser

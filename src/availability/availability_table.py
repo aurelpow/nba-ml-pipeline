@@ -1,30 +1,7 @@
-"""
-Availability Table Builder
-==========================
-Combines the raw injury report with the NBA players roster to produce the
-clean, downstream-ready **player availability table** consumed by the win-
-probability, player-props, and team-strength models.
-
-Output schema (one row per player per game date):
-    game_date        : date
-    matchup          : str   (e.g. "MIL@BOS")
-    team             : str   (team abbreviation from injury report)
-    team_id          : int   (NBA team ID, joined from players table)
-    person_id        : int   (NBA player ID, joined from players table)
-    player_slug      : str
-    player_name      : str   (human-readable display name, e.g. "LeBron James")
-    raw_status       : str   (original PDF string)
-    status           : str   (canonical: Out|Doubtful|Questionable|Probable|Available)
-    reason           : str   (injury description)
-    play_probability : float (prior probability the player will play)
-    is_available     : bool  (True when play_probability >= threshold)
-
-Players NOT listed in the injury report are assumed fully Available (prob=0.97).
-
-Public API
-----------
-    AvailabilityTableBuilder(save_mode, report_date, availability_threshold)
-    .run() -> pd.DataFrame
+"""Availability table: one row per player and game date, with the status,
+the injury, play_probability and is_available. Players not in the injury
+report are Available (0.97). The predictor uses it to skip players unlikely
+to play and in the confidence score.
 """
 
 import re
@@ -50,15 +27,14 @@ logger = logging.getLogger(__name__)
 
 
 class AvailabilityTableBuilder(metaclass=SingletonMeta):
-    """
-    Reads the stored injury report + the players roster, enriches with
-    play-probability scores, and saves the final availability table.
+    """Build the availability table from the stored injury report and the
+    players.
 
     Args:
-        save_mode  (str):   "local" or "bq".
-        report_date (str):  ISO date "YYYY-MM-DD" (defaults to today UTC).
-        availability_threshold (float): Minimum play_probability to mark a
-            player as is_available=True (default from constants).
+        save_mode (str): "local" or "bq".
+        report_date (str): YYYY-MM-DD, today (UTC) by default.
+        availability_threshold (float): Minimum play_probability for
+            is_available.
     """
 
     def __init__(
@@ -86,11 +62,10 @@ class AvailabilityTableBuilder(metaclass=SingletonMeta):
     # ------------------------------------------------------------------
 
     def run(self) -> pd.DataFrame:
-        """
-        Full pipeline: load → enrich → save.
+        """Load, build and save the table.
 
         Returns:
-            Availability DataFrame ready for downstream consumption.
+            The availability table.
         """
         logger.info(f"Building availability table for {self.report_date} …")
 
@@ -124,10 +99,7 @@ class AvailabilityTableBuilder(metaclass=SingletonMeta):
         injury_df: pd.DataFrame,
         players_df: pd.DataFrame,
     ) -> pd.DataFrame:
-        """
-        Join injury report with players roster, fill missing players as
-        Available, and produce the final table.
-        """
+        """Join the report with the players; players not in the report are Available."""
         if players_df.empty:
             logger.error(
                 "Players DataFrame is empty — cannot build availability table."

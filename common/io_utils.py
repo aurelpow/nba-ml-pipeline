@@ -1,6 +1,4 @@
-"""
-This module contains the common variables and functions used in the NBA Stats Data Pipeline to store and load data.
-"""
+"""Read and write tables: local CSV files or BigQuery."""
 
 import os
 import re
@@ -78,9 +76,8 @@ def table_kind(table_name: str) -> str:
 
 
 def resolve_read_table_id(table_name: str, config: PipelineConfig | None = None) -> str:
-    """Fully-qualified BigQuery id to read a table from.
-
-    Raw tables come from the source dataset, outputs from the output dataset.
+    """BigQuery id to read a table from: raw tables from the source dataset,
+    outputs from the output dataset.
     """
     config = config or get_config()
     dataset = (
@@ -92,13 +89,11 @@ def resolve_read_table_id(table_name: str, config: PipelineConfig | None = None)
 
 
 def resolve_write_table_id(table_name: str, config: PipelineConfig | None = None) -> str:
-    """Fully-qualified BigQuery id to write a table to, with the dev write guard.
-
-    In dev, raw tables are refused unless ALLOW_DEV_RAW_WRITES=true (they then go
-    to the output dataset), and no write may ever target the source dataset.
+    """BigQuery id to write a table to. In dev, raw tables are refused unless
+    ALLOW_DEV_RAW_WRITES=true (they then go to the output dataset).
 
     Raises:
-        DevWriteError: If a dev run would write to the source (prod) dataset.
+        DevWriteError: If a dev run would write to the source dataset.
     """
     config = config or get_config()
     kind = table_kind(table_name)
@@ -121,7 +116,7 @@ def resolve_write_table_id(table_name: str, config: PipelineConfig | None = None
 
 
 def describe_table_routing(config: PipelineConfig | None = None) -> list[str]:
-    """Human-readable lines describing where each table is read from and written to."""
+    """Lines describing where each table is read from and written to."""
     config = config or get_config()
     lines = [
         f"ENV={config.env} project={config.project_id} "
@@ -142,7 +137,7 @@ def describe_table_routing(config: PipelineConfig | None = None) -> list[str]:
 
 
 def _add_environment_column(df: pd.DataFrame, table_name: str) -> None:
-    """Tag output rows with the environment that wrote them (raw tables untouched)."""
+    """Add the environment column to output tables."""
     if TABLE_KINDS.get(table_name) == TABLE_KIND_OUTPUT:
         df[environment_col] = get_config().env
 
@@ -150,7 +145,7 @@ def _add_environment_column(df: pd.DataFrame, table_name: str) -> None:
 def _load_job_config(
     table_name: str, write_disposition: str, autodetect: bool
 ) -> bigquery.LoadJobConfig:
-    """LoadJobConfig; appends to output tables may add new nullable columns."""
+    """Load job config; appends to output tables may add nullable columns."""
     job_config = bigquery.LoadJobConfig(
         write_disposition=write_disposition, autodetect=autodetect
     )
@@ -165,7 +160,7 @@ def _load_job_config(
 
 
 def delete_rows_by_evaluation_date(table_name: str, evaluation_date: str) -> int:
-    """Delete rows where evaluation_date matches, used for idempotent evaluation writes."""
+    """Delete the rows of an evaluation date, before writing it again."""
     table_id = resolve_write_table_id(table_name)
     client = bigquery.Client()
     try:
@@ -234,10 +229,7 @@ def _delete_rows_by_game_id(
 def _delete_predictions_by_composite_key(
     client: bigquery.Client, table_id: str, df: pd.DataFrame
 ) -> int:
-    """
-    Delete existing predictions matching gameId + personId + Measure combination.
-    This prevents duplicates when re-running predictions for the same games.
-    """
+    """Delete the predictions with the same gameId, personId and Measure as df."""
     if df.empty:
         return 0
 
@@ -304,20 +296,19 @@ def save_database(
     autodetect_schema: bool = True,
     skip_dedup: bool = False,
 ) -> None:
-    """
-    Save a DataFrame either locally or to BigQuery.
-    - If df has gameId column and write_disposition=WRITE_APPEND and skip_dedup=False:
-      delete matching rows before append (game-level idempotency for boxscore/predictions).
-    - skip_dedup=True bypasses the game-id deletion; use when the caller handles its own
-      idempotency (e.g. delete_rows_by_evaluation_date before writing evaluation tables).
-    - Else: overwrite table (default WRITE_TRUNCATE)
+    """Save a DataFrame to a local CSV file or to BigQuery.
+
+    With WRITE_APPEND, the rows of the same gameId are deleted first, unless
+    skip_dedup is True (when the caller deletes its own rows). Otherwise the
+    table is replaced.
+
     Args:
-        - df (pd.DataFrame): DataFrame to save
-        - table_name (str): Name of the table (without project/dataset prefix)
-        - mode (str): 'local' or 'bq'
-        - write_disposition (str): BigQuery write disposition ('WRITE_TRUNCATE' or 'WRITE_APPEND')
-        - autodetect_schema (bool): Whether to autodetect schema for BigQuery
-        - skip_dedup (bool): Whether to skip deduplication by gameId
+        df (pd.DataFrame): Data to save.
+        table_name (str): Table name, without project and dataset.
+        mode (str): 'local' or 'bq'.
+        write_disposition (str): 'WRITE_TRUNCATE' or 'WRITE_APPEND'.
+        autodetect_schema (bool): Let BigQuery detect the schema.
+        skip_dedup (bool): Do not delete the rows of the same gameId.
     """
     if df is None or df.empty:
         print("⚠️ DataFrame empty; nothing to save.")
@@ -372,15 +363,13 @@ def save_database(
 
 
 def save_predictions(df: pd.DataFrame, table_name: str, mode: str = "bq") -> None:
-    """
-    Save predictions with intelligent append logic.
-    Deletes existing predictions for the same gameId + personId + Measure combination
-    before appending new predictions. Works in both local and BigQuery modes.
+    """Save predictions, replacing those with the same gameId, personId and
+    Measure.
 
     Args:
-        df (pd.DataFrame): Predictions DataFrame with columns: gameId, personId, Measure, Predictions, etc.
-        table_name (str): Table name (e.g., 'nba_predictions_df')
-        mode (str): 'local' or 'bq'
+        df (pd.DataFrame): Predictions.
+        table_name (str): Table name, e.g. 'nba_predictions_df'.
+        mode (str): 'local' or 'bq'.
     """
     if df is None or df.empty:
         print("⚠️ Predictions DataFrame empty; nothing to save.")
@@ -466,13 +455,14 @@ def save_predictions(df: pd.DataFrame, table_name: str, mode: str = "bq") -> Non
 
 
 def load_data(FileName: str, mode: str) -> pd.DataFrame:
-    """
-    Load data either locally or to BigQuery, depending on mode
+    """Load a table from a local CSV file or from BigQuery.
+
     Args:
-        FileName (str): The name of the file to load.
-        mode (str): 'local' or 'bq' (default: 'bq')
-        Returns:
-            pd.DataFrame: The loaded DataFrame.
+        FileName (str): Table name.
+        mode (str): 'local' or 'bq'.
+
+    Returns:
+        pd.DataFrame: The table.
     """
     if mode == "local":
         path: str = f"{databases_path}{FileName}.csv"

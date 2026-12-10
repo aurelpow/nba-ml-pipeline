@@ -6,6 +6,8 @@ ml_dev/notebooks/InferenceModelFutureGames.ipynb
 # img and models folder from ml_dev 
 ml_dev/img/
 ml_dev/models/
+# Backtest outputs (results go in docs/fantasy_points_model.md)
+ml_dev/backtests/
 
 # Temporary output files
 output.txt

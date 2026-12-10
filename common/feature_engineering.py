@@ -1,25 +1,45 @@
+import logging
 import pandas as pd
 import numpy as np
-import datetime
 from typing import List, Dict, Tuple, Any
 from numpy.typing import NDArray
 from sklearn.preprocessing import OneHotEncoder
 from common.utils import parse_minutes
+from common.constants import MIN_MINUTES_PER36, POSITION_GROUPS
+from common.raw_columns import game_date_col, game_id_col, season_col
+
+logger = logging.getLogger(__name__)
+
+
+def position_group(listed: pd.Series, fallback: pd.Series) -> pd.Series:
+    """Position group (G, F or C) from the player's listed position.
+
+    Args:
+        listed (pd.Series): Listed position from the players table, e.g. "G-F".
+        fallback (pd.Series): Used where the listed position is missing.
+
+    Returns:
+        pd.Series: Position group of each row.
+    """
+    return listed.map(POSITION_GROUPS).fillna(fallback)
+
+# Keys of the opponent-position averages: shared by their groupby and the
+# merge back, so the two can't drift apart.
+OPP_POSITION_KEYS: list[str] = ["position_group", "opponent", game_date_col, season_col]
 
 
 def merge_data(
     box: pd.DataFrame, adv: pd.DataFrame, players: pd.DataFrame
 ) -> pd.DataFrame:
-    """
-    Merge boxscore, advanced stats, and players data.
+    """Merge the box scores with the advanced stats and the players' listed position.
 
     Args:
-        box (pd.DataFrame): Basic boxscore data.
-        adv (pd.DataFrame): Advanced boxscore data.
-        players (pd.DataFrame): Players data.
+        box (pd.DataFrame): Box scores.
+        adv (pd.DataFrame): Advanced box scores.
+        players (pd.DataFrame): Players.
 
     Returns:
-        pd.DataFrame: Merged DataFrame.
+        pd.DataFrame: One row per box score row.
     """
     # Merge boxscore df + players
     df_merged = box.merge(
@@ -49,51 +69,44 @@ def merge_data(
 
 
 def preprocess_data(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Preprocess the data: parse minutes, handle positions, dates, season, home/away.
+    """Clean the merged data: minutes, position group, dates, game id columns,
+    home / away and opponent. Drops the games a player did not play.
 
     Args:
-        df (pd.DataFrame): Merged DataFrame.
+        df (pd.DataFrame): Output of merge_data.
 
     Returns:
-        pd.DataFrame: Preprocessed DataFrame.
+        pd.DataFrame: Rows of games played.
     """
     # Transform minutes from string to float
     if "minutes" in df.columns:
         df["minutes"] = df["minutes"].apply(parse_minutes)
 
-    # fill NaN values in 'position' with 'BENCH'
+    # Boxscore slot of bench players: "" in BigQuery, NaN from local CSV -> 'BENCH'
     if "position" in df.columns:
-        df["position"] = df["position"].fillna("BENCH")
+        df["position"] = df["position"].replace("", np.nan).fillna("BENCH")
 
-    # Create a new column 'position_group' based on 'POSITION' and 'position'
+    # Position group from the listed position (players table), like at
+    # prediction time; the boxscore slot only for players with no listing
     if "position" in df.columns and "position_player" in df.columns:
-        df["position_group"] = df.apply(
-            lambda x: "G"
-            if x["position"] in ("G", "BENCH") and x["position_player"] in ("G", "G-F")
-            else "F"
-            if x["position"] in ("F", "BENCH")
-            and x["position_player"] in ("F", "F-G", "F-C")
-            else "C"
-            if x["position"] in ("C", "BENCH") and x["position_player"] in ("C", "C-F")
-            else x["position"],
-            axis=1,
-        )
+        df["position_group"] = position_group(df["position_player"], df["position"])
 
-        # Filter out players where position_group is still 'BENCH' (likely missing player info or deep bench)
+        # Bench players with no listed position have no group: drop them
         df = df[df["position_group"] != "BENCH"]  # type: ignore
 
-    # Remove rows with no minutes (DNP)
+    # Remove rows where the player did not play (DNP / inactive).
+    # parse_minutes maps "", "0:00", None and NaN to 0.0 (never NaN), so the
+    # filter must be on > 0: a DNP is not a 0-point performance and would drag
+    # the target and every rolling feature down.
     if "minutes" in df.columns:
-        df = df[df["minutes"].notna()]  # type: ignore
+        df = df[df["minutes"] > 0]  # type: ignore
 
     # Change column date type to datetime
     if "game_date" in df.columns:
         df["game_date"] = pd.to_datetime(df["game_date"])
 
-    # Add a season column based on the game_id
-    if "gameId" in df.columns:
-        df["season"] = df["gameId"].astype(str).str[1:3].astype(int) + 2000
+    # Add game-id derived columns (season)
+    df = add_game_id_columns(df)
 
     # Feature engineering
     if (
@@ -106,30 +119,91 @@ def preprocess_data(df: pd.DataFrame) -> pd.DataFrame:
             df["is_home"], df["visitor_team_id"], df["home_team_id"]
         )
 
-    # Calculate rest days
-    if "teamId" in df.columns and "game_date" in df.columns:
-        df = df.sort_values(["teamId", "game_date"])
-        df["rest_days"] = df.groupby("teamId")["game_date"].diff().dt.days
-        df["rest_days"] = df["rest_days"].fillna(
-            3
-        )  # Default to 3 days rest for first game
-        df["rest_days"] = df["rest_days"].clip(upper=7)  # Cap at 7 days
-
     return df
+
+
+# Third digit of a (10-digit) NBA gameId -> game type
+GAME_TYPE_CODES: Dict[str, str] = {"2": "regular", "4": "playoffs", "5": "playin"}
+
+
+def add_game_id_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Add game_type and season from the gameId, e.g. 0022600187.
+
+    The 3rd digit is the game type: 2 regular, 4 playoffs, 5 play-in, else
+    other. The 4th-5th digits are the season: 26 gives 2026, for 2026-27.
+    Ids are padded to 10 digits first, since local CSV files read them as
+    numbers.
+
+    Args:
+        df (pd.DataFrame): Data with a gameId column.
+
+    Returns:
+        pd.DataFrame: Data with game_type and season.
+    """
+    if game_id_col in df.columns:
+        gid = df[game_id_col].astype(str).str.split(".").str[0].str.zfill(10)
+        df["game_type"] = gid.str[2].map(GAME_TYPE_CODES).fillna("other")
+        df[season_col] = gid.str[3:5].astype(int) + 2000
+    return df
+
+
+def add_games_into_season(df: pd.DataFrame) -> pd.DataFrame:
+    """Add games_into_season: the number of games the player played earlier in
+    the season.
+
+    Args:
+        df (pd.DataFrame): Data with personId, season and game_date.
+
+    Returns:
+        pd.DataFrame: Data with games_into_season.
+    """
+    if not {"personId", "season", "game_date"}.issubset(df.columns):
+        return df
+    df = df.sort_values(["personId", "game_date"])
+    df["games_into_season"] = df.groupby(["personId", "season"]).cumcount()
+    return df
+
+
+def add_rest_days(df: pd.DataFrame) -> pd.DataFrame:
+    """Add rest_days: days since the team's previous game, 3 for its first game,
+    at most 7. All players of a team get the same value for a game.
+
+    Args:
+        df (pd.DataFrame): Data with teamId and game_date.
+
+    Returns:
+        pd.DataFrame: Data with rest_days.
+    """
+    if "teamId" not in df.columns or "game_date" not in df.columns:
+        return df
+
+    games = (
+        df[["teamId", "game_date"]]
+        .drop_duplicates()
+        .sort_values(["teamId", "game_date"])
+    )
+    games["rest_days"] = (
+        games.groupby("teamId")["game_date"].diff().dt.days.fillna(3).clip(upper=7)
+    )
+
+    return df.drop(columns=["rest_days"], errors="ignore").merge(
+        games, on=["teamId", "game_date"], how="left"
+    )
 
 
 def create_historical_features(
     df: pd.DataFrame, target_col: str = "points"
 ) -> pd.DataFrame:
-    """
-    Create historical performance features based on position group opponent and game date (time aware).
+    """Add the opponent averages: mean target of the starters of each position
+    group against each opponent, over its last 10 and 20 games and over the
+    current season. Each row only sees earlier dates.
 
     Args:
-        df (pd.DataFrame): The input DataFrame already prepared with basic features.
-        target_col (str): The target column to compute historical averages for (e.g., 'points' or 'fantasy_points').
+        df (pd.DataFrame): Preprocessed data.
+        target_col (str): Column to average, e.g. "fantasy_points".
 
     Returns:
-        pd.DataFrame: The DataFrame with historical features added.
+        pd.DataFrame: Data with the avg_<target>_opp_position_* columns.
     """
     # Filter out bench players and copy to avoid SettingWithCopyWarning
     df_hist = df[df["position"] != "BENCH"].copy()
@@ -138,11 +212,9 @@ def create_historical_features(
     # Use dynamic target column name for the aggregation
     avg_col_name = f"avg_{target_col}_opp_position"
 
-    # Include season in the grouping for the base aggregation to ensure we have it for the next steps
+    # Include the real season (from gameId[3:5]) for the season-specific "all" mean
     df_avg = (
-        df_hist.groupby(
-            ["position_group", "opponent", "game_date", "season"], as_index=False
-        )
+        df_hist.groupby(OPP_POSITION_KEYS, as_index=False)
         .agg(avg_target=(target_col, "mean"))
     )
 
@@ -176,10 +248,10 @@ def create_historical_features(
         lambda x: x.shift(1).expanding().mean()
     ).reset_index(level=[0, 1, 2], drop=True)
 
-    # Merge back by date so each row only sees past info
+    # Merge back on the groupby keys so each row only sees past info
     final_df = df.merge(
-        df_avg[["position_group", "opponent", "game_date", col_10, col_20, col_all]],
-        on=["position_group", "opponent", "game_date"],
+        df_avg[OPP_POSITION_KEYS + [col_10, col_20, col_all]],
+        on=OPP_POSITION_KEYS,
         how="left",
     )
 
@@ -190,24 +262,35 @@ def create_historical_features(
 
 
 def normalize_features(df: pd.DataFrame, key_stats: Dict[str, str]) -> pd.DataFrame:
-    """
-    Normalizing by playing time and pace gives features comparable across starters and bench.
+    """Add per-36-minute and per-possession versions of the key stats.
+
+    Appearances under MIN_MINUTES_PER36 minutes, or with no possession, get
+    NaN. Engineering stats are copied as they are.
 
     Args:
-        df (pd.DataFrame): input DataFrame
-        key_stats (Dict[str, str]): dictionary of stats to normalize
+        df (pd.DataFrame): Data with minutes and possessions.
+        key_stats (Dict[str, str]): Stats and their kind ("raw" or "engineering").
 
     Returns:
-        pd.DataFrame: The DataFrame with normalized features added.
+        pd.DataFrame: Data with the *_per36 and *_per_poss columns.
     """
 
     raw_stats = {k for k, v in key_stats.items() if "raw" in v.lower()}
     eng_stats = {k for k, v in key_stats.items() if "engineering" in v.lower()}
 
+    # Per-36 only for appearances of at least MIN_MINUTES_PER36 minutes, and
+    # per-possession only when possessions > 0. Otherwise NaN (never inf): the
+    # rolling means skip NaN and the model input fills what is left with 0.
+    minutes = df["minutes"].where(df["minutes"] >= MIN_MINUTES_PER36)
+    if "possessions" in df.columns:
+        possessions = df["possessions"].where(df["possessions"] > 0)
+    else:
+        possessions = pd.Series(np.nan, index=df.index)
+
     for stat in raw_stats:
         if stat in df.columns:
-            df[f"{stat}_per36"]    = df[stat] / df["minutes"] * 36
-            df[f"{stat}_per_poss"] = df[stat] / df["possessions"]
+            df[f"{stat}_per36"]    = df[stat] / minutes * 36
+            df[f"{stat}_per_poss"] = df[stat] / possessions
 
     # Engineering stats: expose raw value under both names — no minutes distortion
     for stat in eng_stats:
@@ -221,16 +304,15 @@ def normalize_features(df: pd.DataFrame, key_stats: Dict[str, str]) -> pd.DataFr
 def compute_rolling_stats(
     df: pd.DataFrame, key_stats: Dict[str, str], windows: List[int] = [5, 10, 20]
 ) -> pd.DataFrame:
-    """
-    Compute rolling averages for key stats over specified windows.
+    """Add the player's mean of each raw stat over the previous N games.
 
     Args:
-        df (pd.DataFrame): input DataFrame
-        key_stats (Dict[str, str]): dictionary of stats to compute rolling averages for
-        windows (List[int]): list of window sizes (in number of games)
+        df (pd.DataFrame): Data with the normalized stats.
+        key_stats (Dict[str, str]): Stats and their kind.
+        windows (List[int]): Window sizes, in games.
 
     Returns:
-        pd.DataFrame: The DataFrame with rolling average features added.
+        pd.DataFrame: Data with the *_rolling_<N> columns.
     """
     # Sort by personId and game_date to ensure correct rolling calculations
     df = df.sort_values(by=["personId", "game_date"], ascending=[True, True]).copy()
@@ -277,19 +359,17 @@ def encode_categorical_features(
     categorical_cols: List[str],
     encoder: OneHotEncoder | None = None
 ) -> Tuple[pd.DataFrame, List[str], OneHotEncoder]:
-    """
-    Encode categorical features using one-hot encoding.
+    """One-hot encode the categorical columns.
 
     Args:
-        df (pd.DataFrame): input DataFrame
-        categorical_cols (List[str]): list of categorical columns to encode
-        encoder (OneHotEncoder, optional): Pre-fitted OneHotEncoder. If None, a new one will be fitted.
+        df (pd.DataFrame): Data to encode.
+        categorical_cols (List[str]): Columns to encode.
+        encoder (OneHotEncoder, optional): Fitted encoder; a new one is fitted
+            if None.
 
     Returns:
-        Tuple[pd.DataFrame, List[str], OneHotEncoder]:
-            - DataFrame with one-hot encoded categorical features added
-            - List of new feature names
-            - Fitted encoder
+        Tuple[pd.DataFrame, List[str], OneHotEncoder]: Encoded data, names of
+        the new columns, and the encoder.
     """
     if encoder is None:
         # encode categorical features
@@ -315,15 +395,14 @@ def encode_categorical_features(
 def get_feature_cols(
     key_stats: Dict[str, str], rolling_periods: List[int] = [5, 10, 20]
 ) -> List[str]:
-    """
-    Generate the list of feature columns based on key stats and rolling periods.
+    """List the numeric feature columns of the model.
 
     Args:
-        key_stats (Dict[str, str]): dictionary of stats
-        rolling_periods (List[int]): list of rolling window sizes
+        key_stats (Dict[str, str]): Stats and their kind.
+        rolling_periods (List[int]): Window sizes, in games.
 
     Returns:
-        List[str]: List of feature column names
+        List[str]: Feature column names.
     """
     feature_cols = []
 
@@ -357,60 +436,134 @@ def get_feature_cols(
     for stat in engineering_stats:
         feature_cols.append(f"{stat}_per_poss")
 
-    # Add rest_days as a feature
+    # Add rest_days and the player's game count within the season
     feature_cols.append("rest_days")
+    feature_cols.append("games_into_season")
 
     return feature_cols
 
 
-def get_rest_days(
-    players_df: pd.DataFrame, boxscore_df: pd.DataFrame, date: datetime.date
+def build_features(
+    df: pd.DataFrame,
+    target_col: str,
+    key_stats: Dict[str, str],
+    rolling_windows: List[int],
 ) -> pd.DataFrame:
-    """
-    Calculate rest days for each players up to a given date.
+    """Build every model feature. Used for training and for prediction.
+
+    Each feature only uses earlier rows, so at prediction time tonight's row
+    gets the averages up to the last game played.
+
     Args:
-        df (pd.DataFrame): input DataFrame
+        df (pd.DataFrame): Preprocessed data with the target column.
+        target_col (str): Target column.
+        key_stats (Dict[str, str]): Stats and their kind.
+        rolling_windows (List[int]): Window sizes, in games.
+
     Returns:
-        pd.DataFrame: DataFrame with rest_days column added
+        pd.DataFrame: Data with the features.
     """
+    df = add_rest_days(df)
+    df = add_games_into_season(df)
+    df = create_historical_features(df, target_col=target_col)
+    df = normalize_features(df, key_stats)
+    df = compute_rolling_stats(df, key_stats, windows=rolling_windows)
+    return df
 
-    # Get unique players
-    players_unique: pd.DataFrame = players_df[
-        ["person_id", "team_id"]
-    ].drop_duplicates()  # type: ignore
 
-    # Get last game date for each player
-    last_games: pd.DataFrame = (
-        boxscore_df[pd.to_datetime(boxscore_df["game_date"]).dt.date < date]
-        .sort_values("game_date")
-        .groupby("personId")
-        .tail(1)[["personId", "game_date"]]
-        .rename(columns={"game_date": "last_game_date"})
+TONIGHT_FLAG: str = "is_tonight"
+
+
+def make_tonight_rows(
+    future_games: pd.DataFrame, history: pd.DataFrame
+) -> pd.DataFrame:
+    """Turn tonight's scheduled player-games into rows like the history, without
+    stats. Players with no game played in the history are left out.
+
+    Args:
+        future_games (pd.DataFrame): Output of get_future_games_players.
+        history (pd.DataFrame): Preprocessed history, before tonight.
+
+    Returns:
+        pd.DataFrame: One row per player-game, with TONIGHT_FLAG set.
+    """
+    rows = pd.DataFrame(
+        {
+            "personId": future_games["person_id"].values,
+            "teamId": future_games["team_id"].values,
+            "gameId": future_games["gameId"].values,
+            "gameDate": future_games["gameDate"].values,
+            "game_date": pd.to_datetime(future_games["gameDate"]).values,
+            "opponent": future_games["opponent"].values,
+            "is_home": future_games["is_home"].astype(bool).values,
+            "position_group": future_games["position_group"].values,
+            "player_slug": future_games["player_slug"].values,
+        }
     )
+    # Any non-BENCH value keeps the row in the opponent/position aggregation
+    rows["position"] = rows["position_group"]
+    rows = add_game_id_columns(rows)
 
-    # Merge to get last game date per player
-    rest_days_df: pd.DataFrame = players_unique.merge(
-        last_games, left_on="person_id", right_on="personId", how="left"
-    )
+    # Align id dtypes with the history so groupby/merge keys match
+    for col in ("personId", "teamId", "opponent"):
+        if col in history.columns:
+            try:
+                rows[col] = rows[col].astype(history[col].dtype)
+            except (ValueError, TypeError):
+                pass
 
-    # Calculate rest days
-    rest_days_df["rest_days"] = (
-        pd.to_datetime(date) - pd.to_datetime(rest_days_df["last_game_date"])
-    ).dt.days  # type: ignore
-    rest_days_df["rest_days"] = rest_days_df["rest_days"].fillna(
-        7
-    )  # Default to 7 days if no last game
+    rows = rows[rows["personId"].isin(history["personId"].unique())]
+    rows[TONIGHT_FLAG] = True
+    return rows.reset_index(drop=True)
 
-    return rest_days_df[["personId", "rest_days"]]  # type: ignore
+
+def build_inference_features(
+    history: pd.DataFrame,
+    future_games: pd.DataFrame,
+    target_col: str,
+    key_stats: Dict[str, str],
+    rolling_windows: List[int],
+) -> pd.DataFrame:
+    """Build the features of tonight's games with the training code.
+
+    Adds tonight's rows to the history, runs build_features and keeps
+    tonight's rows. A player listed twice on the same date is handled in
+    separate passes.
+
+    Args:
+        history (pd.DataFrame): Preprocessed history with the target column.
+        future_games (pd.DataFrame): Output of get_future_games_players.
+        target_col (str): Target column.
+        key_stats (Dict[str, str]): Stats and their kind.
+        rolling_windows (List[int]): Window sizes, in games.
+
+    Returns:
+        pd.DataFrame: Tonight's rows, not encoded.
+    """
+    tonight = make_tonight_rows(future_games, history)
+    if tonight.empty:
+        return tonight
+
+    history = history.assign(**{TONIGHT_FLAG: False})
+    rank = tonight.groupby("personId").cumcount()
+
+    parts = []
+    for k in sorted(rank.unique()):
+        combined = pd.concat([history, tonight[rank == k]], ignore_index=True)
+        features = build_features(combined, target_col, key_stats, rolling_windows)
+        parts.append(features[features[TONIGHT_FLAG].astype(bool)])
+
+    return pd.concat(parts, ignore_index=True)
 
 
 def count_games_played(box: pd.DataFrame) -> pd.DataFrame:
-    """
-    Count distinct games each player actually played (minutes > 0).
+    """Count the games each player played (minutes > 0).
+
     Args:
-        box (pd.DataFrame): raw boxscore with minutes as "MM:SS" strings
+        box (pd.DataFrame): Box scores, minutes as "MM:SS".
+
     Returns:
-        pd.DataFrame: DataFrame with personId and games_played columns
+        pd.DataFrame: personId and games_played.
     """
     played: pd.DataFrame = box[box["minutes"].apply(parse_minutes) > 0]
     return (
@@ -422,18 +575,18 @@ def count_games_played(box: pd.DataFrame) -> pd.DataFrame:
 
 
 def get_volatility(df_historical: pd.DataFrame, target_variable: str) -> pd.DataFrame:
-    """
-    Calculate fantasy points volatility (std dev over last 20 games).
+    """Standard deviation of each player's target over the last 20 games played
+    (at least 5).
+
     Args:
-        df_historical (pd.DataFrame): input DataFrame
-        target_variable (str): target variable for volatility calculation
+        df_historical (pd.DataFrame): Preprocessed history.
+        target_variable (str): Target column.
+
     Returns:
-        pd.DataFrame: DataFrame with personId and fantasy_volatility columns
+        pd.DataFrame: personId and fantasy_volatility.
     """
 
-    # Calculate volatility (std dev of fantasy points over last 10 games)
-    # We need to do this on the full history before taking the tail
-    # Missed games (minutes == 0) are not real scores, so they are left out
+    # Missed games (minutes == 0) are not scores
     df_played: pd.DataFrame = df_historical[df_historical["minutes"] > 0]
     df_hist_sorted: pd.DataFrame = df_played.sort_values(["personId", "game_date"])
     df_hist_sorted["fantasy_volatility"] = df_hist_sorted.groupby("personId")[
@@ -451,119 +604,75 @@ def get_volatility(df_historical: pd.DataFrame, target_variable: str) -> pd.Data
 
 
 def get_final_df(
-    encoded_df: pd.DataFrame,
+    features_df: pd.DataFrame,
     volatility_df: pd.DataFrame,
-    future_games: pd.DataFrame,
     model: Any,
     feature_names: List[str],
     encoded_feature_names: List[str],
     measure_prediction: int,
     measure_volatility: int,
 ) -> pd.DataFrame:
-    """
-    Prepare final DataFrame for prediction.
+    """Predict tonight's games and return the predictions in narrow format.
+
     Args:
-        encoded_df (pd.DataFrame): DataFrame with encoded historical data
-        volatility_df (pd.DataFrame): DataFrame with volatility data
-        future_games (pd.DataFrame): DataFrame with future games data
-        model (Any): Trained model for prediction
-        feature_names (List[str]): List of feature names to select
-        encoded_feature_names (List[str]): List of encoded feature names to select
-        measure_prediction (int): Measure code for predictions (e.g., MEASURE_PREDICTED_POINTS)
-        measure_volatility (int): Measure code for volatility (e.g., MEASURE_POINTS_VOLATILITY)
+        features_df (pd.DataFrame): Encoded rows from build_inference_features.
+        volatility_df (pd.DataFrame): Output of get_volatility.
+        model (Any): Trained model.
+        feature_names (List[str]): Numeric feature names.
+        encoded_feature_names (List[str]): One-hot encoded feature names.
+        measure_prediction (int): Measure code of the predictions.
+        measure_volatility (int): Measure code of the volatility.
+
     Returns:
-        pd.DataFrame: Final DataFrame ready for prediction.
+        pd.DataFrame: One prediction row and one volatility row per player-game.
     """
-    # Get final feature names (including encoded)
     final_features: List[str] = feature_names + encoded_feature_names
 
-    # Get latest stats
-    latest_stats: pd.DataFrame = (
-        encoded_df.sort_values("game_date").groupby("personId").tail(1)
+    df = features_df.merge(volatility_df, on="personId", how="left")
+
+    # Same cleaning as at training time (split_train_test)
+    X_pred: pd.DataFrame = (
+        df.reindex(columns=final_features)
+        .replace([np.inf, -np.inf], np.nan)
+        .fillna(0)
     )
 
-    # Merge volatility into latest stats
-    latest_stats: pd.DataFrame = latest_stats.merge(
-        volatility_df, on="personId", how="left"
-    )
-    # Merge
-    cols_to_merge: list[str] = [c for c in final_features if c in latest_stats.columns]
-    cols_to_merge.append("personId")
-    cols_to_merge.append("fantasy_volatility")
-
-    # Also add rest_days if it exists in latest_stats (but not in final_features list)
-    if "rest_days" in latest_stats.columns and "rest_days" not in cols_to_merge:
-        cols_to_merge.append("rest_days")
-
-    # Select only relevant features
-    future_games_long: pd.DataFrame = future_games.merge(
-        latest_stats[cols_to_merge],
-        left_on="person_id",
-        right_on="personId",
-        how="inner",
-    )
-
-    # Predict - check for rest_days and add it if needed
-    available_features = [f for f in final_features if f in future_games_long.columns]
-
-    # If rest_days is in final_features but not in future_games_long, add it
-    if "rest_days" in final_features and "rest_days" not in future_games_long.columns:
-        # This shouldn't happen if we merged correctly above, but as a fallback
-        future_games_long["rest_days"] = 3  # default value
-
-    X_pred: pd.DataFrame = future_games_long[final_features].fillna(0)  # type: ignore
-    # DEBUG: Compare with model's expected features
+    # Align with the model's expected feature order
     if hasattr(model, "feature_name_"):
-        model_features = model.feature_name_
-        print(f"\n🔍 Feature comparison:")
-        print(f"   Model expects: {len(model_features)} features")
-        print(f"   We have: {len(X_pred.columns)} features")
-
-        # Find missing and extra features
+        model_features = list(model.feature_name_)
         missing = set(model_features) - set(X_pred.columns)
         extra = set(X_pred.columns) - set(model_features)
-
         if missing:
-            print(f"\n❌ MISSING features (in model but not in X_pred):")
-            for feat in sorted(missing):
-                print(f"   - {feat}")
-
+            logger.warning(
+                f"{len(missing)} model feature(s) missing at inference, filled with 0: "
+                f"{sorted(missing)}"
+            )
         if extra:
-            print(f"\n➕ EXTRA features (in X_pred but not in model):")
-            for feat in sorted(extra):
-                print(f"   - {feat}")
-
-        # Reorder X_pred to match model's expected feature order
+            logger.warning(
+                f"{len(extra)} inference feature(s) unknown to the model, dropped: "
+                f"{sorted(extra)}"
+            )
         X_pred = X_pred.reindex(columns=model_features, fill_value=0)
-        print(f"\n✅ Reordered X_pred to match model features")
 
     predictions: Any = model.predict(X_pred)
 
-    # Create base DataFrame
     base_df = pd.DataFrame(
         {
-            "gameId": future_games_long["gameId"].values,
-            "gameDate": future_games_long["gameDate"].values,
-            "teamId": future_games_long["team_id"].values,
-            "opponentId": future_games_long["opponent"].values,
-            "personId": future_games_long["personId"].values,
-            "player_slug": future_games_long["player_slug"].values,
+            "gameId": df["gameId"].values,
+            "gameDate": df["gameDate"].values,
+            "teamId": df["teamId"].values,
+            "opponentId": df["opponent"].values,
+            "personId": df["personId"].values,
+            "player_slug": df["player_slug"].values,
         }
     )
 
-    # Create predictions rows (narrow format)
     predictions_rows = base_df.copy()
     predictions_rows["Measure"] = measure_prediction
     predictions_rows["Predictions"] = np.round(predictions, 1)
 
-    # Create volatility rows (narrow format)
     volatility_rows = base_df.copy()
     volatility_rows["Measure"] = measure_volatility
-    volatility_rows["Predictions"] = np.round(
-        future_games_long["fantasy_volatility"], 1
-    )
+    volatility_rows["Predictions"] = np.round(df["fantasy_volatility"].values, 1)
 
-    # Combine both measures
-    predictions_df = pd.concat([predictions_rows, volatility_rows], ignore_index=True)
-
-    return predictions_df
+    return pd.concat([predictions_rows, volatility_rows], ignore_index=True)

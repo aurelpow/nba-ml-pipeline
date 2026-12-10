@@ -7,7 +7,10 @@ set -euo pipefail
 : "${SAVE_MODE:=local}"                    # default to local (bq for Cloud)
 : "${MODEL_PATH:=ml_dev/models}"            # default to local directory
 : "${TARGETS:=points}"                      # default to points only
-: "${TUNE_HYPERPARAMETERS:=false}"         # default to no tuning
+# Hyperparameter tuning (true|false). TUNE_PARAMS is what the Cloud Run jobs set
+# (Terraform, create_cloud_run_job_*.sh); TUNE_HYPERPARAMETERS is the old name,
+# still accepted for local runs. Default: no tuning.
+: "${TUNE_PARAMS:=${TUNE_HYPERPARAMETERS:-false}}"
 
 # Optional proxy creds (exported if present)
 : "${NBA_PROXY_USER:=}"
@@ -130,7 +133,7 @@ log "✅ Finished compute_availability"
 
 log "➡️ Running train..."
 # Convert space-separated targets to individual arguments
-python main.py -p train -sm "$SAVE_MODE" -m "$MODEL_PATH" -t $TARGETS --tune_params "$TUNE_HYPERPARAMETERS"
+python main.py -p train -sm "$SAVE_MODE" -m "$MODEL_PATH" -t $TARGETS --tune_params "$TUNE_PARAMS"
 log "✅ Finished train"
 
 log "➡️ Running get_predictions_stats_points..."

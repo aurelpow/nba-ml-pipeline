@@ -8,7 +8,7 @@ Terraform for the two environments of the NBA ML pipeline in GCP project `ml-nba
 | Service account | `nba-pipeline-prod` | `nba-pipeline-dev` |
 | Reads raw tables from | `nba_dataset` | `nba_dataset` (read-only) |
 | Writes outputs to | `nba_dataset` | `nba_dataset_dev` |
-| Models | `gs://ml-nba-project_cloudbuild/models_trained/prod` until migrated, then `gs://ml-nba-project-models-prod/models_trained` | `gs://ml-nba-project-models-dev/models_trained` |
+| Models | `gs://ml-nba-project-models-prod/models_trained` | `gs://ml-nba-project-models-dev/models_trained` |
 | Job env | `ENV=prod` | `ENV=dev` |
 
 **Raw tables** (boxscores, players, teams, schedule, future games, injury report, availability, actual scores, historic TTFL max) come from the NBA API. **Output tables** (predictions, training metrics, model evaluation and detail) come from the models. The mapping lives in `TABLE_KINDS` in [common/io_utils.py](../common/io_utils.py). In dev, the code refuses any write to `BQ_SOURCE_DATASET` and skips the collectors unless `ALLOW_DEV_RAW_WRITES=true`. With that override, the collectors write to the dev dataset, never to prod. Every output row carries an `environment` column (`prod` / `dev`).
@@ -74,40 +74,12 @@ gcloud storage buckets list --project=ml-nba-project
 bq ls --project_id=ml-nba-project
 ```
 
-**What the prod plan must show** (a read-only plan run on 2026-11-29 showed exactly this):
-- **0 to destroy, no "must be replaced".** Anything else is a blocker: stop, do not apply.
-- `nba_dataset`, `nba-docker-repo` and the legacy bucket: imported. The only change is `deletion_policy` (stored by Terraform, no API call).
-- `nba-ml-daily`: imported with no change.
-- `nba-training-prod`: updated in place. The SA becomes `nba-pipeline-prod`, the env gains `BQ_OUTPUT_DATASET`, `BQ_SOURCE_DATASET`, `ENV`, `GCP_PROJECT_ID` and `MODEL_BUCKET`, and the CPU changes `2000m` → `2` (same value). `MODEL_PATH` is unchanged.
-- New: the prod SA, its IAM, the new prod bucket, and `objectAdmin` on the legacy bucket for the prod SA.
+Once everything is applied, `terraform plan` in each env should show no changes. A plan that destroys or replaces a resource is a blocker: do not apply it.
 
-IAM can take a few minutes to propagate. Apply prod well before the 09:00 Madrid run.
+## History
 
-## Rollout order
-
-1. Merge the code into `dev`. The new image reads `ENV`; with no `ENV` set it behaves exactly as before (prod defaults).
-2. `bootstrap` apply, then `envs/dev` apply.
-3. Add the new variables to `scripts/gcp_config.sh` (see `gcp_config.sh.example`) and **re-upload it to the Jenkins credential `gcp-config-sh`**. Without that, the create scripts stop with `Set DEV_SERVICE_ACCOUNT in gcp_config.sh`.
-4. Push `dev`. The develop build redeploys and smoke-tests `nba-training-develop` with `ENV=dev`.
-5. Check dev (see "Validation" below), then `envs/prod` apply and merge to `master`.
-
-Prod is safe in any order. The new image without `ENV` uses `nba_dataset`, and the old image running as the new prod SA has the same data access (`nba_dataset` WRITER, legacy bucket `objectAdmin`).
-
-**Rollback** of the prod identity: `gcloud run jobs update nba-training-prod --region=us-central1 --service-account=1098744148287-compute@developer.gserviceaccount.com`. Then revert the change in Terraform, or the next apply re-applies the new SA.
-
-## Model migration (prod)
-
-Prod used to read and write `gs://ml-nba-project_cloudbuild/models_trained/prod`. The models were copied to the new bucket (2026-12-06; the old copies stay untouched):
-
-```bash
-gcloud storage cp 'gs://ml-nba-project_cloudbuild/models_trained/prod/*.pkl'    gs://ml-nba-project-models-prod/models_trained/ --project ml-nba-project
-gcloud storage cp 'gs://ml-nba-project_cloudbuild/models_trained/develop/*.pkl' gs://ml-nba-project-models-dev/models_trained/ --project ml-nba-project
-```
-
-Quote the source: zsh stops with "no matches found" on an unquoted `*`. Then:
-1. `envs/prod/variables.tf`: `prod_model_path` now defaults to `gs://ml-nba-project-models-prod/models_trained`. Plan + apply.
-2. `gcp_config.sh`: `PROD_MODEL_PATH="gs://${MODEL_BUCKET_PROD}/${MODELS_FOLDER}"`, then re-upload to Jenkins (every master build re-applies it).
-3. After a successful prod run on the new path, delete `google_storage_bucket_iam_member.legacy_models_admin` from `envs/prod/main.tf`. The old objects stay where they are; nothing is deleted.
+- **2026-11-29**: dev/prod separation. Prod switched to the `nba-pipeline-prod` service account. To roll back its identity: `gcloud run jobs update nba-training-prod --region=us-central1 --service-account=1098744148287-compute@developer.gserviceaccount.com`, then revert it in Terraform, or the next apply sets it again.
+- **2026-12-06**: models copied from `gs://ml-nba-project_cloudbuild/models_trained/{prod,develop}` to the new buckets. The old copies are still there; the prod SA no longer has write access to the legacy bucket.
 
 ## Validation after a dev run
 

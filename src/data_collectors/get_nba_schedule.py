@@ -9,21 +9,17 @@ from common.utils import build_proxy_url, call_nba_api_with_retry
 
 
 class ScheduleData(metaclass=SingletonMeta):
-    """
-    A class to fetch and update NBA schedule data. 
-    """
+    """Collect the schedule of a season."""
 
     def __init__(self, 
                  current_season: str, save_mode: str,
                 proxy_user: str | None = None, 
                 proxy_pass: str | None = None) -> None: 
-        """
-        Initialize the NBA schedule data for a given season
-            Args:
-            current_season (str) : The season to fetch players for, e.g., "2024-25" 
-            save_mode (str): Where to save the output ('bq' or 'local')
-            proxy_user (str | None, optional): Proxy username if needed. Defaults to None.
-            proxy_pass (str | None, optional): Proxy password if needed. Defaults to None.
+        """Args:
+            current_season (str): Season, e.g. "2026-27".
+            save_mode (str): 'local' or 'bq'.
+            proxy_user (str, optional): Proxy user name.
+            proxy_pass (str, optional): Proxy password.
         """
         self.current_season: str = current_season
         self.SAVE_MODE: str = save_mode
@@ -32,11 +28,10 @@ class ScheduleData(metaclass=SingletonMeta):
 
     
     def get_schedule_from_api(self) -> pd.DataFrame:
-        """
-        Fetch NBA schedule data from the NBA API.
-        
+        """Fetch the season's schedule from the NBA API.
+
         Returns:
-            pd.DataFrame: A DataFrame with the NBA shedule for the current season. 
+            pd.DataFrame: The schedule.
         """
         # Use the ScheduleLeagueV2 endpoint – wrapped with transient-error retry
         scheduleleaguev2_df: pd.DataFrame = call_nba_api_with_retry(
@@ -51,12 +46,13 @@ class ScheduleData(metaclass=SingletonMeta):
     
     @staticmethod
     def transform_data( df: pd.DataFrame) -> pd.DataFrame:
-        """
-        Transform data
-            Args:
-                df (pd.DataFrame): The DataFrame to transform.
-            Returns:
-                pd.DataFrame: The transformed DataFrame. 
+        """Keep the useful schedule columns and parse the dates.
+
+        Args:
+            df (pd.DataFrame): Output of get_schedule_from_api.
+
+        Returns:
+            pd.DataFrame: The schedule.
         """
         # First, only keep relevant columns
         relevant_columns = [
@@ -93,9 +89,7 @@ class ScheduleData(metaclass=SingletonMeta):
         return df_filtered
 
     def run(self):
-        """
-        Run the Schedule NBA process. 
-        """
+        """Collect and save the schedule."""
         # Get the schedule data from the NBA API 
         schedule_df: pd.DataFrame = self.get_schedule_from_api()
 
