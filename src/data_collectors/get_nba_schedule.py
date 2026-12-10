@@ -40,7 +40,8 @@ class ScheduleData(metaclass=SingletonMeta):
                 season=self.current_season,
                 proxy=self.proxy,
                 timeout=nba_api_timeout,
-            ).get_data_frames()[0]
+            ).get_data_frames()[0],
+            max_retries=5,  # the whole run stops if the schedule fails
         )
         return scheduleleaguev2_df
     
