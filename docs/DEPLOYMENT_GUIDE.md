@@ -9,7 +9,7 @@ The pipeline runs as Cloud Run jobs in the GCP project `ml-nba-project` (region 
 | Branches | `dev`, `hotfix-*`, `feature/*` | `master` |
 | Image tag | `develop` | `latest` |
 | Cloud Run jobs | `nba-training-develop`, `nba-post-evaluation-develop` | `nba-training-prod` |
-| Schedule | none | `nba-ml-daily`, 09:00 Europe/Madrid |
+| Schedule (09:00 Europe/Madrid) | none | `nba-ml-daily` Tuesday to Sunday; `nba-ml-weekly-tuning` on Monday, with tuning |
 | `ENV` | `dev` | `prod` |
 | Service account | `nba-pipeline-dev` | `nba-pipeline-prod` |
 | Raw tables read from | `nba_dataset` (read-only) | `nba_dataset` |
@@ -17,6 +17,8 @@ The pipeline runs as Cloud Run jobs in the GCP project `ml-nba-project` (region 
 | Models | `gs://ml-nba-project-models-dev/models_trained` | `gs://ml-nba-project-models-prod/models_trained` |
 
 Each job runs [scripts/run_all.sh](../scripts/run_all.sh) and trains both targets. Models are saved as `points_model.pkl` and `fantasy_points_model.pkl`; the buckets keep 30 previous versions of each.
+
+The Monday run in production tunes the hyperparameters: its scheduler overrides `TUNE_PARAMS=true` for that run, while the job itself keeps `false`. The other runs reuse the tuned params stored with the model. Tuning took the run from about 9 to 37 minutes (December 2026; the job timeout is 60). A Monday without games skips training, so the previous tuned params stay in use.
 
 [common/config.py](../common/config.py) picks the environment from these variables. The defaults are the production values:
 
