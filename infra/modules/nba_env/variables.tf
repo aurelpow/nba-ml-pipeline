@@ -98,6 +98,7 @@ variable "schedules" {
     time_zone        = string
     description      = optional(string)
     attempt_deadline = optional(string, "180s")
+    env_overrides    = optional(map(string), {})
     retry = optional(object({
       retry_count          = optional(number, 0)
       max_retry_duration   = optional(string, "0s")

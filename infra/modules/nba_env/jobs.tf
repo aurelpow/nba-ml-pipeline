@@ -99,7 +99,13 @@ resource "google_cloud_scheduler_job" "this" {
   http_target {
     http_method = "POST"
     uri         = "https://${var.region}-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/${data.google_project.this.number}/jobs/${google_cloud_run_v2_job.this[each.value.job_key].name}:run"
-    body        = base64encode("{}")
+    body = base64encode(length(each.value.env_overrides) == 0 ? "{}" : jsonencode({
+      overrides = {
+        containerOverrides = [{
+          env = [for k, v in each.value.env_overrides : { name = k, value = v }]
+        }]
+      }
+    }))
     headers = {
       "Content-Type" = "application/json"
     }

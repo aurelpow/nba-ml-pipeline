@@ -40,10 +40,18 @@ module "nba_env" {
   schedules = {
     nba-ml-daily = {
       job_key          = "training"
-      schedule         = "0 9 * * *"
+      schedule         = "0 9 * * 0,2-6" # Monday is the tuning run
       time_zone        = "Europe/Madrid"
-      description      = "Runs nba-prediction-job-deploy daily — fetches last night’s games."
+      description      = "Daily run, reusing the params of Monday's tuning run."
       attempt_deadline = "180s"
+    }
+    nba-ml-weekly-tuning = {
+      job_key          = "training"
+      schedule         = "0 9 * * 1"
+      time_zone        = "Europe/Madrid"
+      description      = "Monday run with hyperparameter tuning."
+      attempt_deadline = "180s"
+      env_overrides    = { TUNE_PARAMS = "true" }
     }
   }
 }
@@ -61,6 +69,14 @@ resource "google_artifact_registry_repository" "docker" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+resource "google_cloud_run_v2_job_iam_member" "scheduler_overrides" {
+  project  = var.project_id
+  location = var.region
+  name     = module.nba_env.job_names["training"]
+  role     = "roles/run.jobsExecutorWithOverrides"
+  member   = "serviceAccount:${var.scheduler_service_account_email}"
 }
 
 # ── Legacy model bucket ──────────────────────────────────────────────────────

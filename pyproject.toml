@@ -1,6 +1,6 @@
 [project]
 name = "nba-ml-pipeline"
-version = "0.8.0"
+version = "0.8.1"
 description = "End-to-end ML pipeline that ingests NBA data, trains LightGBM models, predicts player stats (points + TTFL fantasy points), and monitors prediction quality."
 authors = [
     { name = "aurelpow" },
@@ -31,3 +31,6 @@ dev = [
     "flake8>=7.5.0",
     "pytest>=7.3.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
