@@ -2,6 +2,7 @@
 
 import os
 import re
+import uuid
 import pandas as pd
 from google.cloud import bigquery
 from typing import Iterable
@@ -9,7 +10,8 @@ from google.api_core.exceptions import NotFound, BadRequest
 from common.config import DevWriteError, PipelineConfig, get_config
 from common.raw_columns import (
     game_id_col,
-    game_id_col_alt
+    game_id_col_alt,
+    measure_col,
 )
 
 # Define the names of the files to be used in the databases folder.
@@ -226,66 +228,91 @@ def _delete_rows_by_game_id(
     return getattr(job, "num_dml_affected_rows", 0) or 0
 
 
-def _delete_predictions_by_composite_key(
-    client: bigquery.Client, table_id: str, df: pd.DataFrame
-) -> int:
-    """Delete the predictions with the same gameId, personId and Measure as df."""
-    if df.empty:
-        return 0
-
-    # Check if table exists
+def _run_load(
+    client: bigquery.Client,
+    df: pd.DataFrame,
+    table_id: str,
+    job_config: bigquery.LoadJobConfig,
+) -> None:
+    """Load a DataFrame into a table, and print the errors if it fails."""
+    job = client.load_table_from_dataframe(df, table_id, job_config=job_config)
     try:
-        client.get_table(table_id)
-    except NotFound:
-        print(f"Table {table_id} not found, skipping deletion")
-        return 0
+        job.result()
+    except BadRequest as e:
+        print(f"❌ BigQuery load failed: {e}")
+        for err in getattr(job, "errors", []) or []:
+            print(f" - {err.get('message')}")
+        raise
 
-    # Build composite keys from new predictions
-    required_cols = ["gameId", "personId", "Measure"]
-    if not all(col in df.columns for col in required_cols):
-        print(f"⚠️ Missing required columns for deletion: {required_cols}")
-        return 0
 
-    # Create a temporary table with the keys to delete
-    # Match BigQuery schema: gameId=STRING, personId=INTEGER, Measure=INTEGER
-    keys_df = df[required_cols].drop_duplicates()
-    keys_df["gameId"] = keys_df["gameId"].astype(str)
-    keys_df["personId"] = keys_df["personId"].astype("Int64")  # Nullable integer
-    keys_df["Measure"] = keys_df["Measure"].astype("Int64")
+def _replace_predictions(
+    client: bigquery.Client, table_name: str, df: pd.DataFrame
+) -> int:
+    """Replace the rows of the games and measures in df with df.
 
-    temp_table_id = f"{table_id}_delete_keys_temp"
+    df is loaded into a staging table, then one transaction deletes the old rows
+    and inserts the new ones. If a step fails, BigQuery rolls the transaction
+    back and the table keeps its old rows.
 
-    # Upload keys to temp table with explicit schema matching target table
-    job_config = bigquery.LoadJobConfig(
-        write_disposition="WRITE_TRUNCATE",
-        schema=[
-            bigquery.SchemaField("gameId", "STRING"),
-            bigquery.SchemaField("personId", "INTEGER"),
-            bigquery.SchemaField("Measure", "INTEGER"),
-        ],
-    )
-    client.load_table_from_dataframe(
-        keys_df, temp_table_id, job_config=job_config
-    ).result()
+    Args:
+        client (bigquery.Client): Client.
+        table_name (str): Predictions table, without project and dataset.
+        df (pd.DataFrame): New predictions, not empty.
 
-    # Delete matching rows using JOIN
-    query = f"""
-    DELETE FROM `{table_id}` AS target
-    WHERE EXISTS (
-        SELECT 1 FROM `{temp_table_id}` AS keys
-        WHERE target.gameId = keys.gameId
-          AND target.personId = keys.personId
-          AND target.Measure = keys.Measure
-    )
+    Returns:
+        int: Number of rows deleted.
     """
-    job = client.query(query)
-    job.result()
+    table_id = resolve_write_table_id(table_name)
+    try:
+        target = client.get_table(table_id)
+    except NotFound:
+        # First predictions: the load creates the table
+        _run_load(client, df, table_id, _load_job_config(table_name, "WRITE_APPEND", True))
+        return 0
 
-    # Clean up temp table
-    client.delete_table(temp_table_id, not_found_ok=True)
+    # Unique name: two runs at the same time must not share it
+    staging_id = f"{table_id}_staging_{uuid.uuid4().hex[:8]}"
+    schema = [field for field in target.schema if field.name in df.columns]
+    try:
+        _run_load(
+            client, df, staging_id,
+            bigquery.LoadJobConfig(write_disposition="WRITE_EMPTY", schema=schema),
+        )
 
-    deleted_count = getattr(job, "num_dml_affected_rows", 0) or 0
-    return deleted_count
+        # Columns the table does not have yet are added first
+        known = {field.name for field in target.schema}
+        new_fields = [
+            field for field in client.get_table(staging_id).schema if field.name not in known
+        ]
+        if new_fields:
+            target.schema = [*target.schema, *new_fields]
+            client.update_table(target, ["schema"])
+
+        columns = ", ".join(f"`{col}`" for col in df.columns)
+        client.query(f"""
+        BEGIN TRANSACTION;
+        DELETE FROM `{table_id}` AS target
+        WHERE EXISTS (
+            SELECT 1 FROM `{staging_id}` AS staging
+            WHERE target.{game_id_col} = staging.{game_id_col}
+              AND target.{measure_col} = staging.{measure_col}
+        );
+        INSERT INTO `{table_id}` ({columns})
+        SELECT {columns} FROM `{staging_id}`;
+        COMMIT TRANSACTION;
+        """).result()
+    finally:
+        client.delete_table(staging_id, not_found_ok=True)
+
+    return target.num_rows + len(df) - client.get_table(table_id).num_rows
+
+
+def _game_measure_keys(df: pd.DataFrame) -> pd.Series:
+    """gameId and Measure of each row as one string. gameId is padded, since
+    local CSV files read "0022600430" as a number.
+    """
+    game_ids = df[game_id_col].astype(str).str.zfill(10)
+    return game_ids + "_" + df[measure_col].astype(str)
 
 
 def save_database(
@@ -347,14 +374,7 @@ def save_database(
     else:
         load_config = _load_job_config(table_name, write_disposition, autodetect_schema)
 
-    job = client.load_table_from_dataframe(df, table_id, job_config=load_config)
-    try:
-        job.result()
-    except BadRequest as e:
-        print(f"❌ BigQuery load failed: {e}")
-        for err in getattr(job, "errors", []) or []:
-            print(f" - {err.get('message')}")
-        raise
+    _run_load(client, df, table_id, load_config)
 
     print(
         f"✅ Saved {len(df):,} row(s) to {table_id} "
@@ -363,94 +383,55 @@ def save_database(
 
 
 def save_predictions(df: pd.DataFrame, table_name: str, mode: str = "bq") -> None:
-    """Save predictions, replacing those with the same gameId, personId and
-    Measure.
+    """Save predictions, replacing every row of the same games and measures.
+
+    Replacing whole games removes the players predicted by an earlier run and
+    left out of this one (now Out). Points (Measures 1 and 3) and fantasy points
+    (2 and 4) are saved by separate runs, which keep each other's rows. Empty
+    predictions change nothing, and neither does a write that fails.
 
     Args:
         df (pd.DataFrame): Predictions.
         table_name (str): Table name, e.g. 'nba_predictions_df'.
         mode (str): 'local' or 'bq'.
+
+    Raises:
+        ValueError: If mode is unknown, or gameId or Measure is missing.
     """
     if df is None or df.empty:
         print("⚠️ Predictions DataFrame empty; nothing to save.")
         return
+    if mode not in ("local", "bq"):
+        raise ValueError("Invalid mode: choose 'local' or 'bq'")
+    if not {game_id_col, measure_col}.issubset(df.columns):
+        raise ValueError(f"Predictions need the columns {game_id_col} and {measure_col}")
 
     # Add audit timestamp
     df["aud_modification_date"] = pd.Timestamp.now(tz="Europe/Madrid")
     _add_environment_column(df, table_name)
 
     if mode == "local":
-        # Local mode: load existing, filter out duplicates, append new
         path = f"databases/{table_name}.csv"
-
+        final_df, deleted = df, 0
         if os.path.exists(path):
             existing_df = pd.read_csv(path, low_memory=False)
+            replaced = _game_measure_keys(existing_df).isin(_game_measure_keys(df))
+            final_df = pd.concat([existing_df[~replaced], df], ignore_index=True)
+            deleted = int(replaced.sum())
 
-            # Remove existing predictions for same gameId + personId + Measure
-            if not existing_df.empty and all(
-                col in existing_df.columns for col in ["gameId", "personId", "Measure"]
-            ):
-                # Create composite key for filtering
-                new_keys = (
-                    df[["gameId", "personId", "Measure"]]
-                    .astype(str)
-                    .agg("_".join, axis=1)
-                )
-                existing_keys = (
-                    existing_df[["gameId", "personId", "Measure"]]
-                    .astype(str)
-                    .agg("_".join, axis=1)
-                )
-
-                # Keep only rows from existing that don't match new predictions
-                mask = ~existing_keys.isin(new_keys)
-                filtered_existing = existing_df[mask]
-
-                deleted_count = len(existing_df) - len(filtered_existing)
-                print(
-                    f"🧹 Removed {deleted_count} existing predictions for {len(new_keys.unique())} game-player-measure combinations."
-                )
-
-                # Concatenate filtered existing with new
-                final_df = pd.concat([filtered_existing, df], ignore_index=True)
-            else:
-                # No existing data or missing columns
-                final_df = df
-        else:
-            # No existing file
-            final_df = df
-
-        final_df.to_csv(path, index=False)
-        print(
-            f"✅ Saved {len(df):,} new prediction(s) to {path} (Total: {len(final_df):,} rows)"
-        )
-        return
-
-    if mode != "bq":
-        raise ValueError("Invalid mode: choose 'local' or 'bq'")
-
-    # BigQuery mode — resolve (and guard) before touching BigQuery.
-    table_id = resolve_write_table_id(table_name)
-    client = bigquery.Client()
-
-    # Delete existing predictions for same composite keys
-    deleted = _delete_predictions_by_composite_key(client, table_id, df)
-    print(f"🧹 Deleted {deleted} existing predictions for {len(df)} new prediction(s).")
-
-    # Append new predictions
-    load_config = _load_job_config(table_name, "WRITE_APPEND", autodetect=True)
-
-    job = client.load_table_from_dataframe(df, table_id, job_config=load_config)
-    try:
-        job.result()
-    except BadRequest as e:
-        print(f"❌ BigQuery load failed: {e}")
-        for err in getattr(job, "errors", []) or []:
-            print(f" - {err.get('message')}")
-        raise
+        # Write next to the file, then swap: a failed write keeps the old one
+        tmp_path = f"databases/{table_name}.tmp.csv"
+        final_df.to_csv(tmp_path, index=False)
+        os.replace(tmp_path, path)
+        destination = path
+    else:
+        # Resolve (and guard) before touching BigQuery.
+        destination = resolve_write_table_id(table_name)
+        deleted = _replace_predictions(bigquery.Client(), table_name, df)
 
     print(
-        f"✅ Saved {len(df):,} prediction(s) to {table_id} (APPEND after delete-by-composite-key)"
+        f"✅ Saved {len(df):,} prediction row(s) to {destination}, replacing "
+        f"{deleted:,} row(s) of the same {df[game_id_col].nunique()} game(s) and measures"
     )
 
 
