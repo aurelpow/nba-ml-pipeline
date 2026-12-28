@@ -7,7 +7,8 @@ Tests cover:
   - _build: injured players override the Available baseline
   - _build: empty injury report → all players Available
   - _build: empty players DataFrame → returns empty
-  - _build: report names match the players table (accents, suffixes, namesakes)
+  - _build: report names match the players table (accents, suffixes, namesakes,
+    aliases)
   - run: calls save_database and returns DataFrame (mocked I/O)
 """
 
@@ -388,6 +389,28 @@ class TestNameMatching(unittest.TestCase):
                 report = _report(("Jovic,Nikola", team, "Out"))
                 self.assertEqual(self._statuses(report, players), ["Available"] * 2)
             self.assertIn("Jovic,Nikola (Out, ambiguous name)", "\n".join(logs.output))
+
+    def test_aliases(self):
+        """Players the report lists under another name than the players table."""
+        cases = [
+            (1643416, "CenacJr.,Christopher", "Cenac Jr.", "Chris"),
+            (1642905, "Yang,Hansen", "Hansen", "Yang"),
+        ]
+        for person_id, report_name, last, first in cases:
+            report_last, report_first = report_name.split(",")
+            # The alias, then either side switching to the other's spelling
+            for listed, player in (
+                (report_name, (last, first)),
+                (f"{last},{first}", (last, first)),
+                (report_name, (report_last, report_first)),
+            ):
+                with self.subTest(listed, player=player):
+                    players = _players((*player, "BOS"), ("James", "LeBron", "BOS"))
+                    players["person_id"] = [person_id, 1]
+                    statuses = self._statuses(
+                        _report((listed, "BostonCeltics", "Out")), players
+                    )
+                    self.assertEqual(statuses, ["Available", "Out"])
 
     def test_unmatched_log(self):
         """Out and Doubtful rows are logged apart from the others."""

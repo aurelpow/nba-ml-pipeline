@@ -142,6 +142,13 @@ AVAILABILITY_PLAY_PROBABILITY: dict[str, float] = {
     "Available": 0.97,
 }
 
+# Players the injury report lists under another name than the players table:
+# person_id -> "Lastname,Firstname" in the report.
+INJURY_REPORT_ALIASES: dict[int, str] = {
+    1642905: "Yang,Hansen",  # Yang Hansen: last name "Hansen" in the players table
+    1643416: "CenacJr.,Christopher",  # "Chris" in the players table
+}
+
 # Minimum play_probability for is_available=True in the downstream table.
 AVAILABILITY_DEFAULT_THRESHOLD: float = 0.50
 

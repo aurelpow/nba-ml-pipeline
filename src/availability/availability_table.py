@@ -20,6 +20,7 @@ from common.io_utils import (
 from common.constants import (
     AVAILABILITY_PLAY_PROBABILITY,
     AVAILABILITY_DEFAULT_THRESHOLD,
+    INJURY_REPORT_ALIASES,
 )
 from src.availability.injury_normalizer import normalize_report, player_name_key
 
@@ -53,7 +54,7 @@ def match_report_to_players(
 
     Args:
         report: Output of normalize_report, with player_name_key.
-        players: One row per player, with player_name_key.
+        players: One row per player and name, with player_name_key.
 
     Returns:
         Tuple of (matched rows with the player columns, unmatched report rows
@@ -81,6 +82,25 @@ def match_report_to_players(
         {True: "ambiguous name", False: "not in the players table"}
     )
     return matched.drop(columns="report_row"), unmatched
+
+
+def add_aliases(players: pd.DataFrame) -> pd.DataFrame:
+    """Add a row for each player of INJURY_REPORT_ALIASES, with their name in the
+    injury report. The name of the players table still matches.
+
+    Args:
+        players: One row per player, with player_name_key.
+
+    Returns:
+        One row per player and name.
+    """
+    report_names = players["person_id"].map(INJURY_REPORT_ALIASES).dropna()
+    aliases = players.loc[report_names.index].assign(
+        player_name_key=report_names.map(player_name_key)
+    )
+    return pd.concat([players, aliases], ignore_index=True).drop_duplicates(
+        ["person_id", "player_name_key"]
+    )
 
 
 def log_unmatched(unmatched: pd.DataFrame) -> None:
@@ -228,7 +248,7 @@ class AvailabilityTableBuilder(metaclass=SingletonMeta):
                 "player_name"
             ].map(player_name_key)
             injured_merged, unmatched = match_report_to_players(
-                normalized_injury, players_lookup
+                normalized_injury, add_aliases(players_lookup)
             )
             log_unmatched(unmatched)
         else:

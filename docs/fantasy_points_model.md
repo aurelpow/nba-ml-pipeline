@@ -52,6 +52,12 @@ python main.py -p get_predictions_fantasy_points -d 2026-12-08 -m ml_dev/models/
 
 A model trained before v0.7 is refused, with a message to retrain it.
 
+## Injury report names
+
+`compute_availability` finds the players of the injury report by name, since the report has no player id. The two sources write names differently (`Doncic,Luka` and `Dončić`, `ShannonJr,Terrence` and `Shannon Jr`), so both go through `player_name_key` in [src/availability/injury_normalizer.py](../src/availability/injury_normalizer.py). The team separates players with the same name.
+
+A player who is not found counts as Available and gets a prediction, even when they are Out. After a run, look for `not matched` in the `compute_availability` log: it lists these players with their status, Out and Doubtful first. If the report uses another name for a player, add them to `INJURY_REPORT_ALIASES` in [common/constants.py](../common/constants.py), by `person_id`.
+
 ## Backtest
 
 [scripts/backtest_fantasy.py](../scripts/backtest_fantasy.py) replays the pipeline locally. It trains on the games before a start date, predicts each game day after it with the data available that morning, and compares with the actual TTFL of the players who played. It never writes to BigQuery or GCS.
