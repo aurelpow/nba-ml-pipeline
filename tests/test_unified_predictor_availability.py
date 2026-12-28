@@ -11,6 +11,10 @@ Key behaviour under test (availability filter):
     and are always included.
   - When the availability DataFrame is empty, all roster players are included.
 
+Key behaviour under test (status):
+  - Every row of a player carries their status at the time of the run, or no status
+    when the availability table could not be read.
+
 Key behaviour under test (confidence score):
   confidence = play_probability × stability × sample_conf
   stability   = 1 - min(volatility / CONFIDENCE_MAX_VOLATILITY, 1.0)
@@ -525,6 +529,60 @@ class TestPredictorConfidence(unittest.TestCase):
         result = _call_persist(predictor, pred_rows, vol_rows, avail_df, gp_df)
         pred = result[result["Measure"] == predictor.measure_prediction]
         self.assertEqual(float(pred["Predictions"].iloc[0]), 0.0)
+
+
+# ---------------------------------------------------------------------------
+# Tests — status
+# ---------------------------------------------------------------------------
+
+
+class TestPredictorStatus(unittest.TestCase):
+    """The status of the availability table is saved with the predictions."""
+
+    def tearDown(self):
+        from src.predictors.unified_predictor import UnifiedPredictor
+
+        _reset_singleton(UnifiedPredictor)
+
+    def _save(self, availability_df):
+        """Predict tonight's players and return the saved rows."""
+        players = _call_get_future_games_players(availability_df)["person_id"].tolist()
+        predictor = _make_predictor()
+        return _call_persist(
+            predictor,
+            _make_pred_rows(players, [30.0] * len(players), predictor.measure_prediction),
+            _make_pred_rows(players, [5.0] * len(players), predictor.measure_volatility),
+            availability_df,
+            pd.DataFrame({"personId": players, "games_played": 30}),
+        )
+
+    def test_status(self):
+        """Out: no prediction. Doubtful and the others: a prediction and a status."""
+        saved = self._save(
+            _make_availability_df(
+                [
+                    {"person_id": 1, "play_probability": 0.02, "status": "Out"},
+                    {"person_id": 2, "play_probability": 0.15, "status": "Doubtful"},
+                    {"person_id": 3, "play_probability": 0.50, "status": "Questionable"},
+                    {"person_id": 4, "play_probability": 0.97, "status": "Available"},
+                ]
+            )
+        )
+        expected = {2: "Doubtful", 3: "Questionable", 4: "Available"}
+        for measure, rows in saved.groupby("Measure"):
+            with self.subTest(measure=measure):
+                self.assertEqual(dict(zip(rows["personId"], rows["status"])), expected)
+
+    def test_no_status(self):
+        """An unknown status is null, in a column BigQuery loads as STRING."""
+        one_player = _make_availability_df(
+            [{"person_id": 2, "play_probability": 0.15, "status": "Doubtful"}]
+        )
+        for availability_df, unknown in ((pd.DataFrame(), 4), (one_player, 3)):
+            with self.subTest(unknown=unknown):
+                saved = self._save(availability_df)
+                self.assertEqual(saved["status"].isna().sum(), 2 * unknown)
+                self.assertEqual(saved["status"].dtype, "string")
 
 
 if __name__ == "__main__":

@@ -36,9 +36,15 @@ Built by `build_features` in [common/feature_engineering.py](../common/feature_e
 `UnifiedPredictor` in [src/predictors/unified_predictor.py](../src/predictors/unified_predictor.py):
 
 1. Loads the model and its encoder.
-2. Takes tonight's games and the players on each roster, minus those whose play probability is below `PREDICTION_EXCLUDE_THRESHOLD` (0.10).
+2. Takes tonight's games and the players on each roster, minus those whose play probability is below `PREDICTION_EXCLUDE_THRESHOLD` (0.10): only Out players are left out.
 3. Adds one row per player for tonight's game to their history, runs `build_features` and keeps tonight's rows. Players with no game played get no prediction.
-4. Writes two rows per player to the predictions table: `Measure` 2 (predicted TTFL) and 4 (volatility: standard deviation of their TTFL over their last 20 games). Re-running a date replaces its rows.
+4. Writes two rows per player to the predictions table: `Measure` 2 (predicted TTFL) and 4 (volatility: standard deviation of their TTFL over their last 20 games). Re-running a date replaces its rows, so a player who became Out since the last run loses their prediction.
+
+The `status` column holds the player's status in the injury report at the time of the run: Available, Probable, Questionable or Doubtful. It is null for predictions made before it was added. **Doubtful players get a prediction but almost never play (6% this season), so a ranking must leave them out** and keep the rows without a status:
+
+```sql
+WHERE Measure = 2 AND IFNULL(status, '') != 'Doubtful'
+```
 
 ```bash
 python main.py -p get_predictions_fantasy_points -d 2026-12-08 -m ml_dev/models/ -sm local
