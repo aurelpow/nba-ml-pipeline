@@ -4,10 +4,10 @@ report are Available (0.97). The predictor uses it to skip players unlikely
 to play and in the confidence score.
 """
 
-import re
 import logging
 import datetime
 import pandas as pd
+from nba_api.stats.static import teams
 
 from common.singleton_meta import SingletonMeta
 from common.io_utils import (
@@ -21,9 +21,92 @@ from common.constants import (
     AVAILABILITY_PLAY_PROBABILITY,
     AVAILABILITY_DEFAULT_THRESHOLD,
 )
-from src.availability.injury_normalizer import normalize_report
+from src.availability.injury_normalizer import normalize_report, player_name_key
 
 logger = logging.getLogger(__name__)
+
+# Report team names end with the nickname, without spaces: "LAClippers",
+# "PortlandTrailBlazers", "Philadelphia76ers".
+_TEAM_NICKNAMES: dict[str, str] = {
+    team["nickname"].replace(" ", ""): team["abbreviation"]
+    for team in teams.get_teams()
+}
+
+
+def report_team_abbreviation(team: str) -> str | None:
+    """Abbreviation of a team name from the injury report, e.g. "LAC" for
+    "LAClippers". None if the name is unknown.
+    """
+    for nickname, abbreviation in _TEAM_NICKNAMES.items():
+        if team.endswith(nickname):
+            return abbreviation
+    return None
+
+
+def match_report_to_players(
+    report: pd.DataFrame, players: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Find the player of each injury report row, by name.
+
+    The team is only used when a name is shared by several players, or listed
+    for several teams. A row that still has several candidates is not matched.
+
+    Args:
+        report: Output of normalize_report, with player_name_key.
+        players: One row per player, with player_name_key.
+
+    Returns:
+        Tuple of (matched rows with the player columns, unmatched report rows
+        with an unmatched_reason).
+    """
+    report = report.reset_index(drop=True)
+    candidates = report.reset_index(names="report_row").merge(
+        players, on="player_name_key", how="inner"
+    )
+    by_name = candidates.groupby("player_name_key")
+    shared = (by_name["person_id"].transform("nunique") > 1) | (
+        by_name["team"].transform("nunique") > 1
+    )
+    same_team = (
+        candidates["team"].fillna("").map(report_team_abbreviation)
+        == candidates["team_abbreviation"]
+    )
+    candidates = candidates[~shared | same_team]
+    n_players = candidates.groupby("report_row")["person_id"].transform("nunique")
+    matched = candidates[n_players == 1]
+
+    unmatched = report[~report.index.isin(matched["report_row"])].copy()
+    known_name = unmatched["player_name_key"].isin(players["player_name_key"])
+    unmatched["unmatched_reason"] = known_name.map(
+        {True: "ambiguous name", False: "not in the players table"}
+    )
+    return matched.drop(columns="report_row"), unmatched
+
+
+def log_unmatched(unmatched: pd.DataFrame) -> None:
+    """Log the report rows without a player. They count as Available, so the Out
+    and Doubtful ones are listed apart: they may get a prediction by mistake.
+
+    Args:
+        unmatched: Second output of match_report_to_players.
+    """
+    unavailable = unmatched["status"].isin(["Out", "Doubtful"])
+    for label, rows in (
+        ("Out/Doubtful", unmatched[unavailable]),
+        ("other", unmatched[~unavailable]),
+    ):
+        if rows.empty:
+            continue
+        names = [
+            f"{r.player_name} ({r.status}, {r.unmatched_reason})"
+            for r in rows.itertuples()
+        ]
+        logger.warning(
+            "%d %s player(s) of the injury report not matched: %s",
+            len(names),
+            label,
+            ", ".join(names),
+        )
 
 
 class AvailabilityTableBuilder(metaclass=SingletonMeta):
@@ -132,58 +215,22 @@ class AvailabilityTableBuilder(metaclass=SingletonMeta):
             .copy()
         )
 
-        # Build "Lastname,Firstname" key to match the PDF format
+        # Same "Lastname,Firstname" key as the report
         players_lookup["player_name_key"] = (
-            players_lookup["player_last_name"].str.strip().str.upper()
+            players_lookup["player_last_name"].fillna("")
             + ","
-            + players_lookup["player_first_name"].str.strip().str.upper()
-        )
+            + players_lookup["player_first_name"].fillna("")
+        ).map(player_name_key)
 
         # ---- 3. Merge injury records onto players ----
         if not normalized_injury.empty:
-            # Upper-case the name key in injury data for joining.
-            # The NBA PDF compresses suffixes: "PorterJr." instead of "Porter Jr.",
-            # "WilliamsIII" instead of "Williams III", etc.  Insert the missing
-            # space so the key matches the players table's "PORTER JR.,KEVIN" form.
-            _suffix_pat = re.compile(r"([A-Za-z])(Jr\.|Sr\.|II|III|IV)(?=,)")
-            normalized_injury["player_name_key"] = (
-                normalized_injury["player_name"]
-                .str.strip()
-                .apply(lambda n: _suffix_pat.sub(r"\1 \2", n))
-                .str.upper()
+            normalized_injury["player_name_key"] = normalized_injury[
+                "player_name"
+            ].map(player_name_key)
+            injured_merged, unmatched = match_report_to_players(
+                normalized_injury, players_lookup
             )
-
-            injured_merged = players_lookup.merge(
-                normalized_injury[
-                    [
-                        "report_date",
-                        "matchup",
-                        "team",
-                        "player_name_key",
-                        "player_name",
-                        "raw_status",
-                        "status",
-                        "reason",
-                        "play_probability",
-                    ]
-                ],
-                on="player_name_key",
-                how="inner",
-            )
-
-            # Warn about injury-report players that have no roster entry
-            matched_keys = set(injured_merged["player_name_key"])
-            unmatched = normalized_injury[
-                ~normalized_injury["player_name_key"].isin(matched_keys)
-            ]
-            if not unmatched.empty:
-                names = unmatched["player_name"].tolist()
-                logger.warning(
-                    "%d player(s) in the injury report have no roster entry "
-                    "(G-League / two-way / not yet rostered) — skipped: %s",
-                    len(names),
-                    ", ".join(names),
-                )
+            log_unmatched(unmatched)
         else:
             injured_merged = pd.DataFrame()
 
@@ -195,7 +242,7 @@ class AvailabilityTableBuilder(metaclass=SingletonMeta):
         all_players_base["team"] = all_players_base["team_abbreviation"]
         # Use human-readable "First Last" name for healthy baseline rows so
         # formatting is consistent with injured rows (which carry the raw PDF name).
-        # player_name_key (LAST,FIRST uppercase) is kept only as an internal join key.
+        # player_name_key is kept only as an internal join key.
         if {"player_first_name", "player_last_name"}.issubset(all_players_base.columns):
             all_players_base["player_name"] = (
                 all_players_base["player_first_name"].fillna("").astype(str).str.strip()

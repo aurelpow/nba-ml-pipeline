@@ -1,10 +1,12 @@
-"""Turn injury report statuses into a play probability.
+"""Turn injury report statuses into a play probability, and player names into a
+join key.
 
 Out 0.02, Doubtful 0.15, Questionable 0.50, Probable 0.85, Available 0.97
 (AVAILABILITY_PLAY_PROBABILITY). Unknown statuses count as Questionable.
 """
 
 import re
+import unicodedata
 import pandas as pd
 from common.constants import (
     AVAILABILITY_STATUS_MAP,
@@ -12,9 +14,35 @@ from common.constants import (
 )
 
 
+# Letters that NFKD does not split into a base letter and an accent
+_LETTERS = str.maketrans(
+    {"đ": "d", "ð": "d", "ł": "l", "ø": "o", "ı": "i",
+     "ß": "ss", "æ": "ae", "œ": "oe", "þ": "th"}
+)
+
+
 # ---------------------------------------------------------------------------
 # Low-level helpers
 # ---------------------------------------------------------------------------
+
+
+def player_name_key(name: str) -> str:
+    """Join key of a "Lastname,Firstname" name. Used for the injury report and
+    for the players table, which write the same name differently: "Doncic,Luka"
+    and "Dončić,Luka", "PorterJr.,Kevin" and "Porter Jr.,Kevin".
+
+    Only letters, digits and the last comma are kept, without accents and in
+    lower case. The report sometimes writes "Udeh,Jr.,Ernest".
+
+    Args:
+        name: Name, last name first, with a comma in between.
+
+    Returns:
+        The key, e.g. "doncic,luka" or "porterjr,kevin".
+    """
+    text = unicodedata.normalize("NFKD", name).lower().translate(_LETTERS)
+    last, _, first = text.rpartition(",")
+    return ",".join("".join(filter(str.isalnum, part)) for part in (last, first))
 
 
 def normalize_status(raw_status: str) -> str:
