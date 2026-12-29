@@ -13,7 +13,7 @@ CARD_HEIGHT = 1350
 # Elements whose text is cut or runs out of its box
 _OVERFLOW_JS = """
 [...document.querySelectorAll('#card,.row,.nm,.more,.st')]
-  .filter(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 3)
+  .filter(e => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + (e.matches('.nm') ? 0 : 3))
   .map(e => (e.className || e.id) + ': ' + e.textContent.slice(0, 40))
 """
 
