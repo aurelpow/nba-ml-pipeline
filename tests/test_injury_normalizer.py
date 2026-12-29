@@ -5,9 +5,11 @@ Tests cover:
   - normalize_status: exact matches, alias matches (GTD, DND, NWT, DNP),
     case-insensitivity, unknown values, empty/None input
   - play_probability: all canonical levels, unknown input
+  - player_name_key: accents, special letters, punctuation
   - normalize_report: column additions, value preservation, empty DataFrame guard
 """
 
+import unicodedata
 import unittest
 import pandas as pd
 
@@ -15,8 +17,31 @@ from src.availability.injury_normalizer import (
     normalize_status,
     play_probability,
     normalize_report,
+    player_name_key,
 )
 from common.constants import AVAILABILITY_PLAY_PROBABILITY
+
+
+class TestPlayerNameKey(unittest.TestCase):
+    def test_key(self):
+        cases = {
+            "Dončić,Luka": "doncic,luka",
+            "Porter Jr.,Kevin": "porterjr,kevin",
+            "Udeh,Jr.,Ernest": "udehjr,ernest",
+            "WilliamsIII,Robert": "williamsiii,robert",
+            "Gilgeous-Alexander,Shai": "gilgeousalexander,shai",
+            "Fox,De’Aaron": "fox,deaaron",
+            "McConnell, T.J.": "mcconnell,tj",
+            "Ðørić,Łukaß": "doric,lukass",
+            "Şengün,Işıl": "sengun,isil",
+            "İnan,Æon": "inan,aeon",
+        }
+        for name, key in cases.items():
+            with self.subTest(name):
+                self.assertEqual(player_name_key(name), key)
+                # Accents typed as separate characters give the same key
+                decomposed = unicodedata.normalize("NFD", name)
+                self.assertEqual(player_name_key(decomposed), key)
 
 
 class TestNormalizeStatus(unittest.TestCase):

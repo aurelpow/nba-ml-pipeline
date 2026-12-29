@@ -1,8 +1,13 @@
+import os
 import pathlib
+import sqlite3
+import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
+from google.api_core.exceptions import BadRequest, NotFound
 from google.cloud import bigquery
 
 from common import io_utils
@@ -151,16 +156,13 @@ class TestEnvironmentColumn(unittest.TestCase):
         )
 
     def test_predictions(self, mock_client):
-        mock_client.return_value.query.return_value.num_dml_affected_rows = 0
-        with env(**DEV):
-            save_predictions(_df(), PredictionsFileName, mode="bq")
-        df, job_config = self._load_call(mock_client)
-        self.assertEqual(df["environment"].tolist(), ["dev"])
-        self.assertEqual(job_config.write_disposition, "WRITE_APPEND")
-        self.assertEqual(
-            job_config.schema_update_options,
-            [bigquery.SchemaUpdateOption.ALLOW_FIELD_ADDITION],
-        )
+        """Both the load that creates the table and a re-run write the column."""
+        client = mock_client.return_value = FakeBigQuery()
+        for _ in range(2):
+            with env(**DEV):
+                save_predictions(_df(), PredictionsFileName, mode="bq")
+            saved = client.read(f"ml-nba-project.nba_dataset_dev.{PredictionsFileName}")
+            self.assertEqual(saved["environment"].tolist(), ["dev"])
 
     def test_raw_table(self, mock_client):
         mock_client.return_value.query.return_value.num_dml_affected_rows = 0
@@ -169,6 +171,159 @@ class TestEnvironmentColumn(unittest.TestCase):
         df, job_config = self._load_call(mock_client)
         self.assertNotIn("environment", df.columns)
         self.assertFalse(job_config.schema_update_options)
+
+
+class FakeBigQuery:
+    """BigQuery client on an in-memory SQLite database, to run the real SQL of
+    save_predictions. fail names the step that raises: "load" or "insert".
+    """
+
+    def __init__(self) -> None:
+        self.db = sqlite3.connect(":memory:", isolation_level=None)
+        self.fail = None
+
+    def tables(self) -> list:
+        return [r[0] for r in self.db.execute("SELECT name FROM sqlite_master")]
+
+    def read(self, table_id: str) -> pd.DataFrame:
+        return pd.read_sql(f"SELECT * FROM `{table_id}`", self.db)
+
+    def get_table(self, table_id):
+        if table_id not in self.tables():
+            raise NotFound(table_id)
+        df = self.read(table_id)
+        kinds = {"gameId": "STRING", "gameDate": "STRING", "environment": "STRING",
+                 "aud_modification_date": "TIMESTAMP"}
+        schema = [bigquery.SchemaField(c, kinds.get(c, "FLOAT")) for c in df.columns]
+        return SimpleNamespace(table_id=table_id, schema=schema, num_rows=len(df))
+
+    def update_table(self, table, fields):
+        known = self.read(table.table_id).columns
+        for field in table.schema:
+            if field.name not in known:
+                self.db.execute(
+                    f"ALTER TABLE `{table.table_id}` ADD COLUMN `{field.name}`"
+                )
+
+    def load_table_from_dataframe(self, df, table_id, job_config=None):
+        if self.fail == "load":
+            return MagicMock(result=MagicMock(side_effect=BadRequest("bad load")), errors=[])
+        dates = df.select_dtypes("datetimetz").columns
+        df = df.astype({c: str for c in dates})
+        df.to_sql(table_id, self.db, index=False, if_exists="append")
+        return MagicMock()
+
+    def query(self, sql):
+        def run():
+            failing = self.fail == "insert"
+            try:
+                self.db.executescript(sql.replace("INSERT", "FAIL") if failing else sql)
+            except sqlite3.Error as e:
+                if self.db.in_transaction:  # BigQuery rolls back on its own
+                    self.db.execute("ROLLBACK")
+                raise BadRequest(str(e))
+        return MagicMock(result=run)
+
+    def delete_table(self, table_id, not_found_ok=False):
+        self.db.execute(f"DROP TABLE IF EXISTS `{table_id}`")
+
+
+def _predictions(rows: list) -> pd.DataFrame:
+    """Predictions from (gameId, personId, Measure, Predictions) rows."""
+    df = pd.DataFrame(rows, columns=["gameId", "personId", "Measure", "Predictions"])
+    return df.assign(gameDate="2026-12-27", confidence=0.5)
+
+
+class TestSavePredictions(unittest.TestCase):
+    """A re-run replaces the predictions of its games and measures."""
+
+    TABLE = f"ml-nba-project.nba_dataset.{PredictionsFileName}"
+    PATH = f"databases/{PredictionsFileName}.csv"
+    GAME, OTHER_GAME = "0022600430", "0022600431"
+    FIRST_RUN = [
+        (GAME, 1, 2, 49.8), (GAME, 1, 4, 9.0), (GAME, 2, 2, 20.0), (GAME, 2, 4, 5.0),
+        (GAME, 1, 1, 27.0), (GAME, 1, 3, 6.0),  # points, saved by another run
+        (OTHER_GAME, 3, 2, 30.0), (OTHER_GAME, 3, 4, 7.0),
+    ]
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(folder.name)
+        os.mkdir("databases")
+        self.client = FakeBigQuery()
+        self.enterContext(patch("common.io_utils.bigquery.Client", return_value=self.client))
+        self.enterContext(env())
+
+    def _save(self, mode: str, rows: list) -> None:
+        save_predictions(_predictions(rows), PredictionsFileName, mode=mode)
+
+    def _rows(self, mode: str) -> list:
+        """Saved (gameId, personId, Measure, Predictions) rows."""
+        df = pd.read_csv(self.PATH) if mode == "local" else self.client.read(self.TABLE)
+        ids = df["gameId"].astype(str).str.zfill(10)
+        return sorted(zip(ids, df["personId"], df["Measure"], df["Predictions"]))
+
+    def test_rerun(self):
+        """Player 1 becomes Out: his rows go, other games and measures stay."""
+        for mode in ("local", "bq"):
+            with self.subTest(mode):
+                self._save(mode, self.FIRST_RUN)
+                self.assertEqual(self._rows(mode), sorted(self.FIRST_RUN))
+                rerun = [(self.GAME, 2, 2, 25.0), (self.GAME, 2, 4, 5.5)]
+                self._save(mode, rerun)
+                self.assertEqual(self._rows(mode), sorted(rerun + self.FIRST_RUN[4:]))
+        self.assertEqual(self.client.tables(), [self.TABLE])  # no staging table left
+
+    def test_empty(self):
+        for mode in ("local", "bq"):
+            with self.subTest(mode):
+                self._save(mode, self.FIRST_RUN)
+                self._save(mode, [])
+                save_predictions(None, PredictionsFileName, mode=mode)
+                self.assertEqual(self._rows(mode), sorted(self.FIRST_RUN))
+
+    def test_failed_write(self):
+        """A write that fails leaves the saved predictions as they were."""
+        rerun = [(self.GAME, 2, 2, 25.0)]
+        self._save("bq", self.FIRST_RUN)
+        for step in ("load", "insert"):
+            with self.subTest(step):
+                self.client.fail = step
+                with self.assertRaises(BadRequest):
+                    self._save("bq", rerun)
+                self.assertEqual(self._rows("bq"), sorted(self.FIRST_RUN))
+                self.assertEqual(self.client.tables(), [self.TABLE])
+
+        def broken_to_csv(df, path, **kwargs):
+            pathlib.Path(path).write_text("gameId,pers")
+            raise OSError("disk full")
+
+        with self.subTest("local"):
+            self._save("local", self.FIRST_RUN)
+            with patch.object(pd.DataFrame, "to_csv", broken_to_csv):
+                with self.assertRaises(OSError):
+                    self._save("local", rerun)
+            self.assertEqual(self._rows("local"), sorted(self.FIRST_RUN))
+
+    def test_new_column(self):
+        """A column the table does not have yet is added."""
+        self._save("bq", self.FIRST_RUN)
+        df = _predictions([(self.GAME, 2, 2, 25.0)]).assign(status="Doubtful")
+        save_predictions(df, PredictionsFileName, mode="bq")
+        saved = self.client.read(self.TABLE)
+        self.assertEqual(saved["status"].dropna().tolist(), ["Doubtful"])
+
+    def test_missing_key(self):
+        """Without gameId or Measure, nothing can be replaced safely."""
+        for mode in ("local", "bq"):
+            with self.subTest(mode):
+                self._save(mode, self.FIRST_RUN)
+                df = _predictions([(self.GAME, 2, 2, 25.0)]).drop(columns="Measure")
+                with self.assertRaises(ValueError):
+                    save_predictions(df, PredictionsFileName, mode=mode)
+                self.assertEqual(self._rows(mode), sorted(self.FIRST_RUN))
 
 
 class TestModelBucketGuard(unittest.TestCase):

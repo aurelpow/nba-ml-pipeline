@@ -7,6 +7,8 @@ Tests cover:
   - _build: injured players override the Available baseline
   - _build: empty injury report → all players Available
   - _build: empty players DataFrame → returns empty
+  - _build: report names match the players table (accents, suffixes, namesakes,
+    aliases)
   - run: calls save_database and returns DataFrame (mocked I/O)
 """
 
@@ -285,6 +287,151 @@ class TestBuildEdgeCases(unittest.TestCase):
             lebron.iloc[0]["play_probability"],
             AVAILABILITY_PLAY_PROBABILITY["Available"],
         )
+
+
+# ---------------------------------------------------------------------------
+# Tests for the report <-> players name matching
+# ---------------------------------------------------------------------------
+
+
+def _players(*rows: tuple) -> pd.DataFrame:
+    """Players table from (last name, first name, team abbreviation) rows."""
+    return pd.DataFrame(
+        {
+            "person_id": range(1, len(rows) + 1),
+            "player_slug": [f"player-{i}" for i in range(1, len(rows) + 1)],
+            "team_id": range(101, len(rows) + 101),
+            "team_abbreviation": [r[2] for r in rows],
+            "player_last_name": [r[0] for r in rows],
+            "player_first_name": [r[1] for r in rows],
+        }
+    )
+
+
+def _report(*rows: tuple) -> pd.DataFrame:
+    """Injury report from (player name, team, status) rows."""
+    return pd.DataFrame(
+        {
+            "report_date": "12/27/2026",
+            "matchup": "MEM@LAL",
+            "team": [r[1] for r in rows],
+            "player_name": [r[0] for r in rows],
+            "status": [r[2] for r in rows],
+            "reason": "Injury",
+        }
+    )
+
+
+class TestNameMatching(unittest.TestCase):
+    """Report rows find their player in the players table."""
+
+    LOGGER = "src.availability.availability_table"
+
+    def setUp(self):
+        from src.availability.availability_table import AvailabilityTableBuilder
+
+        _reset_singleton(AvailabilityTableBuilder)
+        self.builder = AvailabilityTableBuilder(
+            save_mode="local", report_date="2026-12-27"
+        )
+        self.addCleanup(_reset_singleton, AvailabilityTableBuilder)
+
+    def _statuses(self, report: pd.DataFrame, players: pd.DataFrame) -> list:
+        """Status of each player, in the order of the players table."""
+        df = self.builder._build(report, players)
+        self.assertEqual(len(df), len(players))
+        return df.sort_values("person_id")["status"].tolist()
+
+    def test_names(self):
+        """Accents, suffixes, hyphens and apostrophes match."""
+        cases = [
+            ("Doncic,Luka", "Dončić", "Luka"),
+            ("Porzingis,Kristaps", "Porziņģis", "Kristaps"),
+            ("Nurkic,Jusuf", "Nurkić", "Jusuf"),
+            ("Diabate,Moussa", "Diabaté", "Moussa"),
+            ("Krejci,Vit", "Krejčí", "Vít"),
+            ("Vukcevic,Tristan", "Vukčević", "Tristan"),
+            ("ShannonJr,Terrence", "Shannon Jr.", "Terrence"),
+            ("ShannonJr,Terrence", "Shannon Jr", "Terrence"),
+            ("PorterJr.,Kevin", "Porter Jr.", "Kevin"),
+            ("WilliamsIII,Robert", "Williams III", "Robert"),
+            ("Gilgeous-Alexander,Shai", "Gilgeous-Alexander", "Shai"),
+            ("Fox,De'Aaron", "Fox", "De’Aaron"),
+        ]
+        for report_name, last, first in cases:
+            with self.subTest(report_name, last=last):
+                statuses = self._statuses(
+                    _report((report_name, "LosAngelesLakers", "Out")),
+                    _players((last, first, "LAL"), ("James", "LeBron", "LAL")),
+                )
+                self.assertEqual(statuses, ["Out", "Available"])
+
+    def test_shared_key(self):
+        """The team separates players with the same key."""
+        players = _players(("Jović", "Nikola", "MIA"), ("Jovic", "Nikola", "LAC"))
+        self.assertEqual(
+            self._statuses(_report(("Jovic,Nikola", "LAClippers", "Out")), players),
+            ["Available", "Out"],
+        )
+        both = _report(
+            ("Jovic,Nikola", "LAClippers", "Out"),
+            ("Jovic,Nikola", "MiamiHeat", "Questionable"),
+        )
+        self.assertEqual(self._statuses(both, players), ["Questionable", "Out"])
+        # The second report row is a namesake missing from the players table
+        self.assertEqual(self._statuses(both, players.iloc[:1]), ["Questionable"])
+
+    def test_ambiguous(self):
+        """Players the team can't separate are logged, not guessed."""
+        players = _players(("Jović", "Nikola", "MIA"), ("Jovic", "Nikola", "MIA"))
+        for team in ("MiamiHeat", "BostonCeltics", None):
+            with self.subTest(team), self.assertLogs(self.LOGGER, "WARNING") as logs:
+                report = _report(("Jovic,Nikola", team, "Out"))
+                self.assertEqual(self._statuses(report, players), ["Available"] * 2)
+            self.assertIn("Jovic,Nikola (Out, ambiguous name)", "\n".join(logs.output))
+
+    def test_aliases(self):
+        """Players the report lists under another name than the players table."""
+        cases = [
+            (1643416, "CenacJr.,Christopher", "Cenac Jr.", "Chris"),
+            (1642905, "Yang,Hansen", "Hansen", "Yang"),
+        ]
+        for person_id, report_name, last, first in cases:
+            report_last, report_first = report_name.split(",")
+            # The alias, then either side switching to the other's spelling
+            for listed, player in (
+                (report_name, (last, first)),
+                (f"{last},{first}", (last, first)),
+                (report_name, (report_last, report_first)),
+            ):
+                with self.subTest(listed, player=player):
+                    players = _players((*player, "BOS"), ("James", "LeBron", "BOS"))
+                    players["person_id"] = [person_id, 1]
+                    statuses = self._statuses(
+                        _report((listed, "BostonCeltics", "Out")), players
+                    )
+                    self.assertEqual(statuses, ["Available", "Out"])
+
+    def test_unmatched_log(self):
+        """Out and Doubtful rows are logged apart from the others."""
+        report = _report(
+            ("James,LeBron", "LosAngelesLakers", "Out"),
+            ("Ghost,Out", "LosAngelesLakers", "Out"),
+            ("Ghost,Doubtful", "LosAngelesLakers", "Doubtful"),
+            ("Ghost,Probable", "LosAngelesLakers", "Probable"),
+        )
+        with self.assertLogs(self.LOGGER, "WARNING") as logs:
+            self._statuses(report, _players(("James", "LeBron", "LAL")))
+        self.assertEqual(len(logs.output), 2)
+        unavailable, others = logs.output
+        self.assertIn("Ghost,Out (Out, not in the players table)", unavailable)
+        self.assertIn("Ghost,Doubtful (Doubtful, ", unavailable)
+        self.assertNotIn("Probable", unavailable)
+        self.assertIn("Ghost,Probable (Probable, ", others)
+        self.assertNotIn("James", unavailable + others)
+
+        with self.assertNoLogs(self.LOGGER, "WARNING"):
+            self._statuses(report.iloc[:1], _players(("James", "LeBron", "LAL")))
 
 
 # ---------------------------------------------------------------------------

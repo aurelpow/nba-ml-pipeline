@@ -10,6 +10,9 @@ from common.raw_columns import game_date_col, game_id_col, season_col
 
 logger = logging.getLogger(__name__)
 
+# Third digit of a (10-digit) NBA gameId -> game type
+GAME_TYPE_CODES: Dict[str, str] = {"2": "regular", "4": "playoffs", "5": "playin", "6": "cup"}
+
 
 def position_group(listed: pd.Series, fallback: pd.Series) -> pd.Series:
     """Position group (G, F or C) from the player's listed position.
@@ -122,15 +125,12 @@ def preprocess_data(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-# Third digit of a (10-digit) NBA gameId -> game type
-GAME_TYPE_CODES: Dict[str, str] = {"2": "regular", "4": "playoffs", "5": "playin"}
-
-
 def add_game_id_columns(df: pd.DataFrame) -> pd.DataFrame:
     """Add game_type and season from the gameId, e.g. 0022600187.
 
-    The 3rd digit is the game type: 2 regular, 4 playoffs, 5 play-in, else
-    other. The 4th-5th digits are the season: 26 gives 2026, for 2026-27.
+    The 3rd digit is the game type: 2 regular, 4 playoffs, 5 play-in, 6 NBA
+    Cup final, else other. The 4th-5th digits are the season: 26 gives 2026,
+    for 2026-27.
     Ids are padded to 10 digits first, since local CSV files read them as
     numbers.
 
