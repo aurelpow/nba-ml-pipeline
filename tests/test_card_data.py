@@ -106,7 +106,7 @@ class TestPredictionsCard(unittest.TestCase):
     def setUp(self):
         self.tables = {
             "predictions": flat([
-                prediction(203507, MIA, 47.74, volatility=14.0),
+                prediction(203507, MIA, 47.74, volatility=12.0),
                 prediction(11, CHA, 20.0, "Probable"),
                 prediction(12, DEN, 34.6, "Questionable", volatility=None),
                 prediction(13, LAL, 44.0, "Doubtful"),
@@ -144,7 +144,7 @@ class TestPredictionsCard(unittest.TestCase):
             {
                 "name": "Giannis Antetokounmpo", "short": "Giannis", "team": "MIA",
                 "opp": "CHA", "home": True, "pred": 47.7, "last5": [30],
-                "volatility": 14.0, "status": "Available",
+                "volatility": 0.4, "status": "Available",
             },
         )
         miller = card["players"][2]
@@ -199,6 +199,24 @@ class TestPredictionsCard(unittest.TestCase):
             + [score(203507, 0, "2026-12-27", minutes=""), score(203507, 77, DATE)]
         )
         self.assertEqual(self.build()["players"][0]["last5"], [26, 25, 24, 23, 22])
+
+    def test_irregular(self):
+        """The volatility is compared with the average of the last 20 games."""
+        self.tables["predictions"] = flat([
+            prediction(203507, MIA, 49.9, volatility=15.0),
+            prediction(12, DEN, 28.0, volatility=15.0),
+            prediction(14, LAL, 20.0, volatility=None),
+            prediction(11, CHA, 10.0, volatility=5.0),  # no game played
+        ])
+        days = [d.date().isoformat() for d in pd.date_range("2026-12-01", periods=22)]
+        self.tables["boxscore"] = pd.DataFrame(
+            [score(203507, 0 if i < 2 else 55, day) for i, day in enumerate(days)]
+            + [score(12, 30, day) for day in days]
+            + [score(14, 30, YESTERDAY)]
+        )
+        card = self.build()
+        self.assertEqual([p["volatility"] for p in card["players"]], [0.273, 0.5, None, None])
+        self.assertEqual(card["irregular_from"], 0.4)
 
     def test_started_games(self):
         """The players of a game that has started are left out everywhere."""

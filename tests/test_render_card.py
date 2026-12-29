@@ -20,16 +20,16 @@ def predictions_card(n_players=15, n_out=6, n_doubtful=4):
         "title": "Prédictions TTFL",
         "sub": "Mercredi 30 décembre · 12 matchs à venir, 3 déjà commencés",
         "handle": "@aureldata",
-        "note": "Irrégulier : score plus difficile à prévoir.\nBlessures relevées à 21 h 15.",
+        "note": "Irrégulier : plus de risque d’une mauvaise soirée.\nBlessures relevées à 21 h 15.",
         "players": [
             {"name": name, "short": short, "team": "OKC", "opp": "PHX", "home": False,
-             "pred": 50.5, "last5": [60, 50, 40, 30, 20], "volatility": 15.0,
+             "pred": 50.5, "last5": [60, 50, 40, 30, 20], "volatility": 0.5,
              "status": "Questionable"}
             for name, short in names[:n_players]
         ],
         "out": [short for _, short in names[:n_out]],
         "doubtful": [{"short": short, "pred": 44.0} for _, short in names[:n_doubtful]],
-        "irregular_from": 14,
+        "irregular_from": 0.4,
     }
 
 

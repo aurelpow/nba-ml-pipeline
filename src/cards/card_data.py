@@ -20,6 +20,7 @@ from common.constants import (
     CARD_OUT_MIN_AVERAGE,
     CARD_RANKING_SIZE,
     CARD_SHORT_NAMES,
+    CARD_VOLATILITY_GAMES,
     MEASURE_FANTASY_VOLATILITY,
     MEASURE_PREDICTED_FANTASY_POINTS,
 )
@@ -230,6 +231,15 @@ def _out_players(
     return averages.index[:CARD_MAX_OUT].tolist()
 
 
+def _relative_volatility(volatility: float, average: float | None) -> float | None:
+    """Volatility as a share of the average score: 0.27 for a spread of 15 points
+    around an average of 55. None if one of them is unknown.
+    """
+    if pd.isna(volatility) or average is None or average <= 0:
+        return None
+    return round(float(volatility / average), 3)
+
+
 def build_predictions_card(
     tables: dict[str, pd.DataFrame], date: str, now: pd.Timestamp
 ) -> dict | None:
@@ -274,6 +284,10 @@ def build_predictions_card(
     recent = played.sort_values(game_date_col, ascending=False).groupby(person_id_col_alt)
     last5 = recent[fantasy_points_col].apply(lambda scores: [int(s) for s in scores[:5]])
 
+    averages = recent[fantasy_points_col].apply(
+        lambda scores: scores[:CARD_VOLATILITY_GAMES].mean()
+    )
+
     out: list[str] = []
     if not availability.empty:
         out_ids = _out_players(availability, played, games)
@@ -293,7 +307,7 @@ def build_predictions_card(
         "title": "Prédictions TTFL",
         "sub": f"{french_date(date)} · {count}",
         "handle": CARD_HANDLE,
-        "note": "Irrégulier : score plus difficile à prévoir.\n"
+        "note": "Irrégulier : plus de risque d’une mauvaise soirée.\n"
         + _injury_note(tables["injury_report"], date),
         "players": [
             {
@@ -304,9 +318,9 @@ def build_predictions_card(
                 "home": bool(row["home"]),
                 "pred": round(float(row["pred"]), 1),
                 "last5": last5.get(row[person_id_col_alt], []),
-                "volatility": None
-                if pd.isna(row["volatility"])
-                else round(float(row["volatility"]), 1),
+                "volatility": _relative_volatility(
+                    row["volatility"], averages.get(row[person_id_col_alt])
+                ),
                 "status": row[status_col],
             }
             for _, row in ranking.iterrows()

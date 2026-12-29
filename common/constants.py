@@ -210,8 +210,12 @@ TARGET_CONFIGS: dict[str, dict] = {
 CARD_HANDLE: str = "@aureldata"
 # Predictions card: the first 10 players get a row, the others a short line
 CARD_RANKING_SIZE: int = 15
-# Volatility (Measure 4) from which a player is "Irrégulier"
-CARD_IRREGULAR_FROM: float = 14
+# A player is "Irrégulier" when their volatility (Measure 4) is at least this share
+# of their average score. In points alone, it flagged the best players for their big
+# nights, and did not tell who risks a bad one.
+CARD_IRREGULAR_FROM: float = 0.40
+# Games in that average: the same as in get_volatility
+CARD_VOLATILITY_GAMES: int = 20
 # Out players named on the card: season average of at least this TTFL
 CARD_OUT_MIN_AVERAGE: float = 30
 CARD_MAX_OUT: int = 6
