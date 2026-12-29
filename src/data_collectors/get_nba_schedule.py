@@ -1,11 +1,14 @@
+import logging
 import pandas as pd
 
 from nba_api.stats.endpoints import scheduleleaguev2
 from nba_api.stats.library.parameters import LeagueID
 from common.singleton_meta import SingletonMeta
-from common.io_utils import ScheduleFileName, save_database
-from common.constants import nba_api_timeout
+from common.io_utils import ScheduleFileName, load_data, save_database
+from common.constants import MAX_SCHEDULE_AGE_DAYS, nba_api_timeout
 from common.utils import build_proxy_url, call_nba_api_with_retry
+
+logger = logging.getLogger(__name__)
 
 
 class ScheduleData(metaclass=SingletonMeta):
@@ -89,10 +92,33 @@ class ScheduleData(metaclass=SingletonMeta):
         
         return df_filtered
 
+    def has_recent_schedule(self) -> bool:
+        """Whether the schedule of this season was saved in the last
+        MAX_SCHEDULE_AGE_DAYS days.
+        """
+        saved: pd.DataFrame = load_data(ScheduleFileName, mode=self.SAVE_MODE)
+        if saved.empty or self.current_season not in set(saved["seasonYear"]):
+            return False
+        saved_at = pd.to_datetime(saved["aud_modification_date"], utc=True).max()
+        age = pd.Timestamp.now(tz="UTC") - saved_at
+        return age <= pd.Timedelta(days=MAX_SCHEDULE_AGE_DAYS)
+
     def run(self):
-        """Collect and save the schedule."""
+        """Collect and save the schedule. If the NBA API fails, a recent saved
+        schedule is kept and the run continues. Without one, the error is raised.
+        """
         # Get the schedule data from the NBA API 
-        schedule_df: pd.DataFrame = self.get_schedule_from_api()
+        try:
+            schedule_df: pd.DataFrame = self.get_schedule_from_api()
+        except Exception as exc:
+            if not self.has_recent_schedule():
+                raise
+            logger.warning(
+                "NBA API failed (%s): continuing with the saved schedule. Games "
+                "finished since it was saved are not collected in this run.",
+                type(exc).__name__,
+            )
+            return
 
         # Transform the data
         schedule_df_filtered: pd.DataFrame = self.transform_data(schedule_df)
