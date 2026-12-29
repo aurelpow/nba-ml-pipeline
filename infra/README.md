@@ -4,7 +4,7 @@ Terraform for the two environments of the NBA ML pipeline in GCP project `ml-nba
 
 | | **prod** | **dev** |
 |---|---|---|
-| Cloud Run jobs | `nba-training-prod` (+ schedulers at 09:00 Europe/Madrid: `nba-ml-daily` Tuesday to Sunday, `nba-ml-weekly-tuning` on Monday) | `nba-training-develop`, `nba-post-evaluation-develop` (no schedule) |
+| Cloud Run jobs | `nba-training-prod` (+ scheduler `nba-ml-daily`, every day at 09:00 Europe/Madrid) | `nba-training-develop`, `nba-post-evaluation-develop` (no schedule) |
 | Service account | `nba-pipeline-prod` | `nba-pipeline-dev` |
 | Reads raw tables from | `nba_dataset` | `nba_dataset` (read-only) |
 | Writes outputs to | `nba_dataset` | `nba_dataset_dev` |
@@ -32,7 +32,7 @@ Each env's `variables.tf` holds the real values as defaults (nothing in them is 
 | Output datasets, model buckets, service accounts, IAM | **Terraform** | Every IAM binding is additive: nothing granted by hand is removed. |
 | Cloud Run job config (SA, env vars, CPU/memory, timeout, command) | **Terraform**, re-applied by Jenkins | `scripts/create_*.sh` run `gcloud run jobs update` with the same values on each deploy. **Change a value in both places** (tfvars + `gcp_config.sh`), or the next plan shows a diff. |
 | Deployed container image | **Jenkins / Cloud Build** | Terraform sets it only at creation (`ignore_changes` on the image). |
-| Cloud Scheduler `nba-ml-daily`, `nba-ml-weekly-tuning` | **Terraform** | Both run `nba-training-prod`. The Monday one overrides `TUNE_PARAMS=true` for that run only (`env_overrides`), which needs `roles/run.jobsExecutorWithOverrides` on the job. |
+| Cloud Scheduler `nba-ml-daily` | **Terraform** | Runs `nba-training-prod`. A schedule can change env vars for its own runs (`env_overrides`), which needs `roles/run.jobsExecutorWithOverrides` on the job. |
 | Artifact Registry `nba-docker-repo` | **Terraform** (envs/prod) | Shared by both environments. |
 | Legacy bucket `ml-nba-project_cloudbuild` | **Terraform** (envs/prod), settings frozen | It is also the Cloud Build staging bucket. Imported as is (ACLs, no versioning, `source/` lifecycle); do not change it. |
 | **BigQuery tables and schemas** | **The pipeline** | Terraform does **not** manage tables. The pipeline creates them on first write; appends to output tables may add new nullable columns (`ALLOW_FIELD_ADDITION`). |
