@@ -202,3 +202,21 @@ TARGET_CONFIGS: dict[str, dict] = {
         "target_computer_fn": "compute_fantasy_points",  # String reference to avoid circular import
     },
 }
+
+# ---------------------------------------------------------------------------
+# Discord cards
+# ---------------------------------------------------------------------------
+
+CARD_HANDLE: str = "@aureldata"
+# Predictions card: the first 10 players get a row, the others a short line
+CARD_RANKING_SIZE: int = 15
+# Volatility (Measure 4) from which a player is "Irrégulier"
+CARD_IRREGULAR_FROM: float = 14
+# Out players named on the card: season average of at least this TTFL
+CARD_OUT_MIN_AVERAGE: float = 30
+CARD_MAX_OUT: int = 6
+CARD_MAX_DOUBTFUL: int = 4
+# Players known by another name than their last name: person_id -> short name
+CARD_SHORT_NAMES: dict[int, str] = {
+    203507: "Giannis",
+}
