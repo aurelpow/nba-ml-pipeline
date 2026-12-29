@@ -22,14 +22,14 @@ Built by `build_features` in [common/feature_engineering.py](../common/feature_e
 
 - **Recent form**: the player's mean over the last 3, 7, 15 and 30 games played, raw, per 36 minutes and per possession.
 - **Opponent**: the average TTFL of starters of the same position group (G, F, C) against tonight's opponent, over its last 10 and 20 games and over the current season.
-- **Context**: home or away, rest days (days since the team's last game, capped at 7), games the player has played this season, position group, game type (regular season, play-in, playoffs).
+- **Context**: home or away, rest days (days since the team's last game, capped at 7), games the player has played this season, position group, game type (regular season, play-in, playoffs, NBA Cup final).
 
 ## Data rules
 
 - **Games not played.** Only rows with `minutes > 0` are kept, for training and prediction. Missed games have `""` minutes in BigQuery and `NaN` in local CSV files; `parse_minutes` turns both into 0.
 - **Short appearances.** Per-36 stats need at least `MIN_MINUTES_PER36` (5) minutes, and per-possession stats need at least one possession; otherwise the value is left empty and the rolling means skip it.
 - **Position group.** It comes from the player's listed position in the players table (`POSITION_GROUPS`: G-F is G, F-C is F, C-F is C...). The box score slot (2 G, 2 F, 1 C for starters, `""` for the bench) is used only for players with no listing; bench players with no listing are dropped.
-- **Game id.** `gameId` is padded to 10 digits (local CSV files read it as a number). Its 3rd digit is the game type (2 regular season, 4 playoffs, 5 play-in) and its 4th-5th digits the season (26 for 2026-27). The season is only used to group, not as a feature, since a new season would be a value the model has never seen.
+- **Game id.** `gameId` is padded to 10 digits (local CSV files read it as a number). Its 3rd digit is the game type (2 regular season, 4 playoffs, 5 play-in, 6 NBA Cup final) and its 4th-5th digits the season (26 for 2026-27). The season is only used to group, not as a feature, since a new season would be a value the model has never seen.
 
 ## Prediction
 

@@ -7,7 +7,8 @@ from nba_api.stats.endpoints import boxscoretraditionalv3
 from common.io_utils import save_database, load_data, BoxscoreFileName, ScheduleFileName
 from common.constants import nba_api_timeout
 from common.singleton_meta import SingletonMeta
-from common.utils import build_proxy_url, call_nba_api_with_retry
+from common.utils import boxscore_schedule, build_proxy_url, call_nba_api_with_retry
+
 
 class BoxscoreGames(metaclass=SingletonMeta):
     """Collect the box scores of the finished games of a season."""
@@ -29,55 +30,6 @@ class BoxscoreGames(metaclass=SingletonMeta):
         self.proxy: str | None = build_proxy_url(proxy_user, proxy_pass) if proxy_user and proxy_pass else None
         print(f"[PROXY] boxscore_basic → {'enabled' if self.proxy else 'disabled (no creds)'}")
 
-    def get_schedule(self) -> pd.DataFrame:
-        """Schedule of the season: regular season and playoff games only.
-
-        Returns:
-            pd.DataFrame: The schedule.
-        """
-        # Load the full schedule from our schedule dataframe
-        schedule_df: pd.DataFrame = load_data(ScheduleFileName, mode=self.SAVE_MODE)
-        
-        # Ensure gameId is string with leading zeros
-        schedule_df['gameId'] = schedule_df['gameId'].astype(str).str.zfill(10)
-        
-        # Flag if games are in the playoffs
-        schedule_df['is_playoffs'] = schedule_df['gameId'].str.startswith('004')
-
-        # Flag if games are in the Regular Season
-        schedule_df['is_regular_season'] = schedule_df['gameId'].str.startswith('002')
-
-        # Remove games not in regular season or playoffs
-        games_df = schedule_df[schedule_df['is_playoffs'] | schedule_df['is_regular_season']]
-
-        # Rename columns for clarity
-        games_df = games_df.rename(columns={
-            "gameId": "game_id",
-            "homeTeam_teamId": "home_team_id",
-            "homeTeam_teamTricode": "home_team_tricode",
-            "awayTeam_teamId": "visitor_team_id",
-            "awayTeam_teamTricode": "visitor_team_tricode",
-            "gameDate": "game_date",
-            "gameStatus": "game_status",
-            "gameStatusText": "game_status_text"
-        })
-
-        # Select and order columns
-        games_df = games_df[[
-            "game_id",
-            "is_regular_season",
-            "is_playoffs",
-            "game_date",
-            "home_team_id",
-            "home_team_tricode",
-            "visitor_team_id",
-            "visitor_team_tricode",
-            "game_status",
-            "game_status_text"
-        ]]
-
-        return games_df
-    
     @staticmethod
     def fetch_boxscore(game_id: str, proxy_arg) -> pd.DataFrame:
         """Fetch the box score of one game.
@@ -103,7 +55,7 @@ class BoxscoreGames(metaclass=SingletonMeta):
         """Fetch the box scores of the finished games not saved yet.
 
         Args:
-            schedule_df (pd.DataFrame): Output of get_schedule.
+            schedule_df (pd.DataFrame): Output of boxscore_schedule.
 
         Returns:
             pd.DataFrame: Saved and new box scores.
@@ -222,7 +174,9 @@ class BoxscoreGames(metaclass=SingletonMeta):
     def run(self):
         """Collect and save the box scores."""
         # Get the schedule data
-        schedule_df_current_season: pd.DataFrame = self.get_schedule()
+        schedule_df_current_season: pd.DataFrame = boxscore_schedule(
+            load_data(ScheduleFileName, mode=self.SAVE_MODE)
+        )
         
         # Get the boxscore data (new + existing)
         boxscore_df = self.get_boxscore_data(schedule_df_current_season)

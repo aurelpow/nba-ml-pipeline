@@ -77,15 +77,16 @@ class TestFeatureEngineering(unittest.TestCase):
                         "0052500101",
                         22500001.0,
                         "0012600001",
+                        "0062600001",
                     ]
                 }
             )
         )
         self.assertEqual(
             df["game_type"].tolist(),
-            ["regular", "regular", "playoffs", "playin", "regular", "other"],
+            ["regular", "regular", "playoffs", "playin", "regular", "other", "cup"],
         )
-        self.assertEqual(df["season"].tolist(), [2026, 2026, 2025, 2025, 2025, 2026])
+        self.assertEqual(df["season"].tolist(), [2026, 2026, 2025, 2025, 2025, 2026, 2026])
 
         # season is for grouping only; game_type is the categorical feature
         for target in ("points", "fantasy_points"):

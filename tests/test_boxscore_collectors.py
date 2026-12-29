@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pandas as pd
 
 from common.singleton_meta import SingletonMeta
+from common.utils import boxscore_schedule
 from src.data_collectors import get_nba_advanced_boxscore, get_nba_boxscore_basic
 
 COLLECTORS = (
@@ -35,6 +36,19 @@ class TestBoxscoreCollectors(unittest.TestCase):
         SingletonMeta._instances.pop(getattr(module, name), None)
         self.addCleanup(SingletonMeta._instances.pop, getattr(module, name), None)
         return getattr(module, name)("2026-27", save_mode=save_mode)
+
+    def test_game_types(self):
+        """Regular season, playoffs and Cup final are kept, preseason is not."""
+        # The last id is a number, as in a local CSV file
+        games = boxscore_schedule(
+            _schedule("0012600001", "0022600001", "0042600001", 62600001)
+        )
+        self.assertEqual(
+            games["game_id"].tolist(), ["0022600001", "0042600001", "0062600001"]
+        )
+        self.assertEqual(games["is_regular_season"].tolist(), [True, False, False])
+        self.assertEqual(games["is_playoffs"].tolist(), [False, True, False])
+        self.assertEqual(games["is_cup_final"].tolist(), [False, False, True])
 
     def test_nothing_new(self):
         """No new game, or a failed fetch: the saved box scores are not rewritten."""
