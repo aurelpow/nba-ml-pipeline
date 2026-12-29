@@ -1,7 +1,8 @@
 """Collect the official NBA injury report (PDF) of a date.
 
 Saved columns: report_date (MM/DD/YYYY), matchup ("MIL@BOS"), team
-("MilwaukeeBucks"), player_name ("Lastname,Firstname"), status, reason.
+("MilwaukeeBucks"), player_name ("Lastname,Firstname"), status, reason,
+report_time (when the NBA published the report, UTC).
 """
 
 import re
@@ -11,9 +12,11 @@ import requests
 import pdfplumber
 import pandas as pd
 from io import BytesIO
+from zoneinfo import ZoneInfo
 
 from common.singleton_meta import SingletonMeta
 from common.io_utils import InjuryReportFileName, save_database
+from common.raw_columns import report_time_col
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +42,23 @@ _HOURS_TO_TRY = [
 _PDF_BASE_URL = (
     "https://ak-static.cms.nba.com/referee/injury/Injury-Report_{date}_{hour}.pdf"
 )
+
+# The time in the file name is New York time
+_REPORT_TIME_ZONE = ZoneInfo("America/New_York")
+
+
+def report_time_from_url(pdf_url: str) -> pd.Timestamp:
+    """Publication time of a report, from its file name.
+
+    Args:
+        pdf_url: e.g. ".../Injury-Report_2026-12-29_06_00AM.pdf".
+
+    Returns:
+        pd.Timestamp: UTC time, e.g. 2026-12-29 11:00 for the example above.
+    """
+    stamp = pdf_url.rsplit("Injury-Report_", 1)[1].removesuffix(".pdf")
+    local_time = datetime.datetime.strptime(stamp, "%Y-%m-%d_%I_%M%p")
+    return pd.Timestamp(local_time, tz=_REPORT_TIME_ZONE).tz_convert("UTC")
 
 
 class InjuryReportCollector(metaclass=SingletonMeta):
@@ -336,6 +356,7 @@ class InjuryReportCollector(metaclass=SingletonMeta):
             logger.warning("No injury records parsed — nothing to save.")
             return df
 
+        df[report_time_col] = report_time_from_url(pdf_url)
         save_database(
             df,
             InjuryReportFileName,
