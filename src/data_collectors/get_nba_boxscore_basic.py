@@ -1,10 +1,8 @@
 import time
 import random
 import pandas as pd
-import requests
 
 from nba_api.stats.endpoints import boxscoretraditionalv3
-from nba_api.stats.library.parameters import LeagueID
 
 from common.io_utils import save_database, load_data, BoxscoreFileName, ScheduleFileName
 from common.constants import nba_api_timeout
@@ -152,7 +150,9 @@ class BoxscoreGames(metaclass=SingletonMeta):
         # Check if we have new games fetched
         if not new_results:
             print("No new boxscore data to fetch.")
-            return existing_df
+            # Empty, so that save_database writes nothing. Returning existing_df
+            # made it delete the whole table and load it again.
+            return pd.DataFrame()
 
         # Concatenate all new results into a Pandas DataFrame
         new_boxscores_df: pd.DataFrame = pd.concat(new_results, ignore_index=True)
