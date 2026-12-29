@@ -68,12 +68,12 @@ const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.classN
 const fr = (x) => x.toFixed(1).replace('.', ',');
 const add = (p, ...k) => { p.append(...k); return p; };
 const who = (p) => add(el('div', 'nm', p.name), el('small', '', (p.home ? 'vs ' : '@ ') + p.opp));
-// Status words of the injury report shown as a badge (Out and Doubtful are not ranked)
-const INJ = { Questionable: ['Incertain', 'inj'], Doubtful: ['Douteux', 'inj'], Probable: ['Probable', 'prb'] };
+// Statuses shown as a badge, in the words of the injury report (Out and Doubtful are not ranked)
+const INJ = { Questionable: 'inj', Probable: 'prb' };
 const ranked = (p) => {
   const m = el('div', 'meta', (p.home ? 'vs ' : '@ ') + p.opp), irr = p.volatility >= D.irregular_from;
   if (p.volatility !== null) m.append(el('span', 'bdg ' + (irr ? 'irr' : 'reg'), irr ? 'Irrégulier' : 'Régulier'));
-  if (INJ[p.status]) m.append(el('span', 'bdg ' + INJ[p.status][1], INJ[p.status][0]));
+  if (INJ[p.status]) m.append(el('span', 'bdg ' + INJ[p.status], p.status));
   return add(el('div', 'wh'), el('div', 'nm', p.name), m);
 };
 const chip = (t) => { const c = el('div', 'chip', t); const k = T[t] || ['#444', '#fff']; c.style.background = k[0]; c.style.color = k[1]; return c; };
@@ -101,10 +101,10 @@ if (D.type === 'pred') {
   D.players.slice(10, 15).forEach((p, i) => { const s = el('span'); add(s, el('i', '', i + 11), p.short + ' ', el('b', '', fr(p.pred))); m.append(s); });
   card.append(m);
   const st = el('div', 'st');
-  if (D.out.length) st.append(add(el('div'), el('b', 'o', 'Forfaits : '), ...items(D.out)));
-  if (D.doubtful.length) st.append(add(el('div'), el('b', 'd', 'Douteux : '), ...items(D.doubtful.map((p) => `${p.short} ${fr(p.pred)}`)), el('span', 'if', ' s’ils jouent')));
+  if (D.out.length) st.append(add(el('div'), el('b', 'o', 'Out : '), ...items(D.out)));
+  if (D.doubtful.length) st.append(add(el('div'), el('b', 'd', 'Doubtful : '), ...items(D.doubtful.map((p) => `${p.short} ${fr(p.pred)}`)), el('span', 'if', ' s’ils jouent')));
   const unsure = D.players.slice(10, 15).filter((p) => INJ[p.status]);
-  if (unsure.length) st.append(add(el('div'), el('b', 'p', 'À surveiller : '), ...items(unsure.map((p) => `${p.short} (${INJ[p.status][0].toLowerCase()})`))));
+  if (unsure.length) st.append(add(el('div'), el('b', 'p', 'À surveiller : '), ...items(unsure.map((p) => `${p.short} (${p.status})`))));
   if (st.children.length) card.append(st);
 } else {
   const k = el('div', 'kp'); D.kpis.forEach(([v, t]) => k.append(add(el('div'), el('strong', '', v), t))); card.append(k);

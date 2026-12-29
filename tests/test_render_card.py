@@ -95,6 +95,27 @@ class TestRenderCard(unittest.TestCase):
                     size = [int.from_bytes(png[i:i + 4], "big") for i in (16, 20)]
                     self.assertEqual(size, [2160, 2700])
 
+    def test_status_words(self):
+        """The statuses keep the words of the injury report."""
+        from playwright.sync_api import sync_playwright
+
+        card = predictions_card(n_out=1, n_doubtful=1)
+        card["players"][1]["status"] = "Probable"
+        card["players"][2]["status"] = "Available"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.set_content(card_html(card))
+            badges = page.locator(".row").evaluate_all(
+                "rows => rows.map(r => [...r.querySelectorAll('.inj,.prb')]"
+                ".map(b => b.textContent).join())"
+            )
+            injuries = page.locator(".st").inner_text()
+            browser.close()
+        self.assertEqual(badges[:4], ["Questionable", "Probable", "", "Questionable"])
+        for text in ("Out : ", "Doubtful : ", "(Questionable)"):
+            self.assertIn(text, injuries)
+
 
 if __name__ == "__main__":
     unittest.main()
