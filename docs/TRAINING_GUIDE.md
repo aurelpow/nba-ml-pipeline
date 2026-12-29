@@ -31,4 +31,4 @@ The defaults are `DEFAULT_PARAMS` in [src/training/train.py](../src/training/tra
 - `--tune_params true` runs `RandomizedSearchCV` (20 iterations, 3-fold `TimeSeriesSplit`). It takes about 10 minutes for `fantasy_points`.
 - `--tune_params false` reuses the params of the previous model at the same path if they came from tuning, and uses the defaults otherwise. So an edit to `DEFAULT_PARAMS` applies on the next untuned run, unless a tuned model is in place. `objective` and `alpha` always come from the defaults.
 
-Tuning is optional. In the backtest it did not beat the defaults (see [fantasy_points_model.md](fantasy_points_model.md#results)), so the daily job runs without it.
+Tuning is optional. In the backtest it did not beat the defaults (see [fantasy_points_model.md](fantasy_points_model.md#results)), so no scheduled run uses it. To drop tuned params that are in place, see [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md#environments).

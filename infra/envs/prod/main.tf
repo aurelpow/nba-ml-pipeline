@@ -40,18 +40,10 @@ module "nba_env" {
   schedules = {
     nba-ml-daily = {
       job_key          = "training"
-      schedule         = "0 9 * * 0,2-6" # Monday is the tuning run
+      schedule         = "0 9 * * *"
       time_zone        = "Europe/Madrid"
-      description      = "Daily run, reusing the params of Monday's tuning run."
+      description      = "Daily run, without hyperparameter tuning."
       attempt_deadline = "180s"
-    }
-    nba-ml-weekly-tuning = {
-      job_key          = "training"
-      schedule         = "0 9 * * 1"
-      time_zone        = "Europe/Madrid"
-      description      = "Monday run with hyperparameter tuning."
-      attempt_deadline = "180s"
-      env_overrides    = { TUNE_PARAMS = "true" }
     }
   }
 }
@@ -71,6 +63,7 @@ resource "google_artifact_registry_repository" "docker" {
   }
 }
 
+# Lets a schedule use env_overrides. No schedule does at the moment.
 resource "google_cloud_run_v2_job_iam_member" "scheduler_overrides" {
   project  = var.project_id
   location = var.region

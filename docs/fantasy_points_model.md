@@ -93,6 +93,16 @@ Data exported on 2026-12-07 (box scores since 2024-25), default hyperparameters,
 - **Old vs new.** The new code is better in every confidence tier.
 - **Bench slot.** The "new" rows read the bench slot as `NaN`, like the local CSV files. BigQuery returns `""`, which made bench players a position group of their own and added their games to the opponent averages: 1.1 MAE worse. With the listed position groups (C077), the result is the same for `""` and `NaN`. Since C079 the backtest reads `""`.
 - **Tuning.** At most 0.02 MAE better, for about 10 minutes per training, so the daily job does not tune. It picked `max_depth` 5, `num_leaves` 31, `learning_rate` 0.01, `colsample_bytree` 0.5 on both seasons, the other params at their default values. It also picked a `subsample` value, which had no effect: LightGBM ignores it without `subsample_freq`, so it was removed (C087).
+- **Tuning, second check (2026-12-29).** The params of the Monday tuning run (`n_estimators` 600, `learning_rate` 0.01, `max_depth` 6, `num_leaves` 40, `colsample_bytree` 0.5) against the defaults, retrained every 7 game days, on the players still in the players table. Same accuracy, so the Monday tuning was stopped (C111):
+
+  | MAE | Defaults | Tuned |
+  |---|---:|---:|
+  | 2026-27, 66 nights, all players | 8.23 | 8.23 |
+  | 2026-27, top 15 of each night | 11.32 | 11.29 |
+  | 2025-26, 208 nights, all players | 8.55 | 8.54 |
+  | 2025-26, top 15 of each night | 10.85 | 10.85 |
+
+  In 2026-27, both are about 4 points too low for players who average 40 or more over their last 20 games.
 - **History.** Training on all seasons is slightly better than on the current season only, so the trainer keeps the full history.
 
 The notebook [ml_dev/notebooks/fantasy_points_eda.ipynb](../ml_dev/notebooks/fantasy_points_eda.ipynb) has the data exploration.
