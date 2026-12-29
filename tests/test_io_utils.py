@@ -37,6 +37,7 @@ OUTPUT_TABLES = {
     "model_training_metrics_df",
     "nba_model_evaluation",
     "nba_model_evaluation_detail",
+    "nba_discord_cards",
 }
 
 

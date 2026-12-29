@@ -33,6 +33,8 @@ EvaluationFileName: str = "nba_model_evaluation"
 EvaluationDetailFileName: str = "nba_model_evaluation_detail"
 # One-shot table: career-high TTFL score per player in past seasons
 HistoricTtflMaxFileName: str = "nba_historic_ttfl_max"
+# Content of the cards posted on Discord, one row per post
+DiscordCardsFileName: str = "nba_discord_cards"
 
 # Define the path to the databases folder.
 databases_path: str = "databases/"
@@ -57,6 +59,7 @@ TABLE_KINDS: dict[str, str] = {
     MetricsFileName: TABLE_KIND_OUTPUT,
     EvaluationFileName: TABLE_KIND_OUTPUT,
     EvaluationDetailFileName: TABLE_KIND_OUTPUT,
+    DiscordCardsFileName: TABLE_KIND_OUTPUT,
 }
 
 # Nullable column recording which environment wrote an output row.
