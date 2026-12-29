@@ -11,11 +11,11 @@ I built it because I like basketball and data.
 The daily job ([scripts/run_all.sh](scripts/run_all.sh), 09:00 Europe/Madrid):
 
 1. Collects the schedule and yesterday's box scores from the NBA API ([nba_api](https://github.com/swar/nba_api)).
-2. Compares yesterday's predictions with the actual results, and sends a Discord alert when the error is too high.
+2. Compares yesterday's predictions with the actual results, and sends a Discord alert when the error is too high. Posts the results of our top 10 on Discord.
 3. Stops if there are no games today.
 4. Collects players, teams, advanced box scores and the injury report, and turns the injury report into a play probability for each player.
 5. Retrains the models on all past games.
-6. Predicts tonight's games.
+6. Predicts tonight's games, and posts the top 15 on Discord ([docs/DISCORD_CARDS.md](docs/DISCORD_CARDS.md)).
 
 Two targets:
 
@@ -83,6 +83,7 @@ Environment variables read by `run_all.sh`:
 | `TUNE_PARAMS` | `false` | hyperparameter tuning |
 | `NBA_PROXY_USER`, `NBA_PROXY_PASS` | | proxy for the NBA API (it blocks most cloud IPs) |
 | `DISCORD_WEBHOOK_URL` | | evaluation alerts |
+| `DISCORD_CARDS_WEBHOOK_URL` | | cards for the community, another channel |
 | `ENV` | `prod` | `dev` skips the collectors and writes its outputs to `BQ_OUTPUT_DATASET` |
 
 ## Cloud
@@ -104,6 +105,7 @@ Two Cloud Run jobs: `nba-training-prod`, built from `master` and run daily by Cl
 | [src/training/](src/training/) | trainer, one class for all targets |
 | [src/predictors/](src/predictors/) | predictor, one class for all targets |
 | [src/evaluators/](src/evaluators/) | daily evaluation and Discord alerts |
+| [src/cards/](src/cards/) | images posted on Discord |
 | [scripts/](scripts/) | daily pipeline, deploy scripts, fantasy backtest |
 | [ml_dev/notebooks/](ml_dev/notebooks/) | exploration notebooks |
 | [tests/](tests/) | unit tests |

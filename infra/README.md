@@ -37,7 +37,7 @@ Each env's `variables.tf` holds the real values as defaults (nothing in them is 
 | Legacy bucket `ml-nba-project_cloudbuild` | **Terraform** (envs/prod), settings frozen | It is also the Cloud Build staging bucket. Imported as is (ACLs, no versioning, `source/` lifecycle); do not change it. |
 | **BigQuery tables and schemas** | **The pipeline** | Terraform does **not** manage tables. The pipeline creates them on first write; appends to output tables may add new nullable columns (`ALLOW_FIELD_ADDITION`). |
 | Source dataset `nba_dataset` contents | **The pipeline** (prod collectors) | Dev only reads it. |
-| Secrets (`nba-proxy-user`, `nba-proxy-pass`, `discord-webhook-url`) | **By hand** (Secret Manager) | Terraform only grants `secretAccessor` on them. |
+| Secrets (`nba-proxy-user`, `nba-proxy-pass`, `discord-webhook-url`, `discord-cards-webhook-url`, `discord-cards-webhook-url-dev`) | **By hand** (Secret Manager) | Terraform only grants `secretAccessor` on them. |
 
 Datasets, buckets, jobs and the repo have `deletion_policy = "PREVENT"` and/or `prevent_destroy`. A plan that would delete them fails instead.
 
