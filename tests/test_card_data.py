@@ -3,7 +3,11 @@ import unittest
 
 import pandas as pd
 
-from src.cards.card_data import build_predictions_card, french_date
+from src.cards.card_data import (
+    build_bilan_card,
+    build_predictions_card,
+    french_date,
+)
 
 DATE = "2026-12-29"
 YESTERDAY = "2026-12-28"
@@ -247,6 +251,98 @@ class TestPredictionsCard(unittest.TestCase):
     def test_player_not_in_players_table(self):
         self.tables["players"] = self.tables["players"].iloc[1:]
         self.assertEqual(self.build()["players"][0]["name"], "Player 203507")
+
+
+class TestBilanCard(unittest.TestCase):
+    """12 players of DEN and LAL, predicted 49 to 38, plus one of MIA."""
+
+    IDS = range(1, 13)
+
+    def setUp(self):
+        self.tables = {
+            "predictions": flat(
+                [prediction(i, DEN if i % 2 else LAL, 50 - i) for i in self.IDS]
+                + [prediction(50, MIA, 5.0)]
+            ),
+            "schedule": schedule(),
+            "players": pd.DataFrame(
+                [player(i, "Al", f"Name{i}", DEN) for i in [*self.IDS, 50, 60]]
+            ),
+            "boxscore": self.box({i: 30 + i for i in self.IDS} | {50: 1}),
+        }
+
+    def box(self, scores):
+        return pd.DataFrame(
+            score(i, max(ttfl, 0), DATE, EARLY if i in (50, 60) else LATE,
+                  minutes="" if ttfl < 0 else "30:00")
+            for i, ttfl in scores.items()
+        )
+
+    def build(self):
+        return build_bilan_card(self.tables, DATE)
+
+    def test_content(self):
+        card = self.build()
+        json.dumps(card, allow_nan=False)
+        self.assertEqual(card["type"], "bilan")
+        self.assertEqual(card["sub"], "Mardi 29 décembre · 2 matchs")
+        self.assertEqual(
+            card["players"][2],
+            {"name": "Al Name3", "team": "DEN", "opp": "LAL", "home": True,
+             "pred": 47.0, "actual": 33, "top10": True},
+        )
+        # Real top 10: players 12 to 3. Ours: players 1 to 10.
+        self.assertEqual([p["top10"] for p in card["players"]], [False] * 2 + [True] * 8)
+        self.assertEqual(card["kpis"][0][0], "8/10")
+        self.assertEqual(card["kpis"][1][0], "36 pts")
+        self.assertEqual(card["kpis"][2], ["10/10", "de nos picks ont joué"])
+        self.assertEqual(
+            card["missed"][:2],
+            [{"short": "Name12", "actual": 42, "pred": 38.0},
+             {"short": "Name11", "actual": 41, "pred": 39.0}],
+        )
+
+    def test_absent(self):
+        """A pick without minutes, or not in the box score, is absent and a miss."""
+        scores = {i: 30 + i for i in self.IDS} | {1: -1, 50: 1}
+        self.tables["boxscore"] = self.box(scores)
+        card = self.build()
+        self.assertIsNone(card["players"][0]["actual"])
+        self.assertFalse(card["players"][0]["top10"])
+        self.assertEqual(card["kpis"][2], ["1", "pick n’a pas joué"])
+        self.assertIn("hors joueur absent", card["note"])
+
+        del scores[2]
+        self.tables["boxscore"] = self.box(scores)
+        self.assertEqual(self.build()["kpis"][2], ["2", "picks n’ont pas joué"])
+
+    def test_doubtful_and_not_predicted(self):
+        """Never in our top 10, but they can be in the missed ones."""
+        predictions = self.tables["predictions"]
+        predictions.loc[predictions["personId"] == 1, "status"] = "Doubtful"
+        self.tables["boxscore"] = self.box(
+            {i: 30 for i in self.IDS} | {1: 60, 50: 1, 60: 70}
+        )
+        card = self.build()
+        self.assertEqual(card["players"][0]["name"], "Al Name2")
+        self.assertEqual(
+            card["missed"][:2],
+            [{"short": "Name60", "actual": 70, "pred": None},
+             {"short": "Name1", "actual": 60, "pred": 49.0}],
+        )
+
+    def test_tie(self):
+        """Players level with the 10th score are all in the real top 10."""
+        self.tables["boxscore"] = self.box({i: 30 for i in self.IDS} | {50: 1})
+        self.assertEqual(self.build()["kpis"][0][0], "10/10")
+
+    def test_nothing_to_show(self):
+        self.assertIsNone(build_bilan_card(self.tables, "2026-12-24"))
+        # The box score of a game is not collected yet
+        self.tables["boxscore"] = self.box({i: 30 for i in self.IDS})
+        with self.assertLogs("src.cards.card_data", "WARNING") as logs:
+            self.assertIsNone(self.build())
+        self.assertIn(EARLY, logs.output[0])
 
 
 if __name__ == "__main__":

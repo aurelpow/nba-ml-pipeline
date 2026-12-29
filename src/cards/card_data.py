@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from common.constants import (
+    BILAN_MAX_MISSED,
+    BILAN_RANKING_SIZE,
     CARD_HANDLE,
     CARD_IRREGULAR_FROM,
     CARD_MAX_DOUBTFUL,
@@ -315,4 +317,113 @@ def build_predictions_card(
             for _, row in doubtful.iterrows()
         ],
         "irregular_from": CARD_IRREGULAR_FROM,
+    }
+
+
+# ----------------------------------------------------------------------
+# Bilan card
+# ----------------------------------------------------------------------
+
+
+def build_bilan_card(tables: dict[str, pd.DataFrame], date: str) -> dict | None:
+    """Content of the bilan card: our top 10 of a night against the real scores.
+
+    The predictions table keeps the last predictions of each game. Doubtful
+    players are not in our top 10, but can be in the missed ones.
+
+    Args:
+        tables: predictions, schedule, players and boxscore.
+        date: Day of the games, YYYY-MM-DD.
+
+    Returns:
+        The content, or None without games, predictions, or all the box scores.
+    """
+    games = _team_games(tables["schedule"], date)
+    names = _player_names(tables["players"])
+    predictions = _fantasy_predictions(tables["predictions"], games, names)
+    picks = predictions[~predictions[status_col].isin(["Out", "Doubtful"])]
+    picks = picks.head(BILAN_RANKING_SIZE)
+    if picks.empty:
+        logger.info("No game or no prediction on %s", date)
+        return None
+
+    box = tables["boxscore"]
+    actuals = _played(box[_iso_dates(box[game_date_col]) == date])
+    missing = set(games[game_id_col]) - set(actuals[game_id_col])
+    if missing:
+        # Their players would all look absent
+        logger.warning(
+            "No bilan for %s: no box score for %s", date, ", ".join(sorted(missing))
+        )
+        return None
+
+    actuals = actuals.sort_values(
+        [fantasy_points_col, person_id_col_alt], ascending=[False, True]
+    ).drop_duplicates(person_id_col_alt)
+    scores = actuals.set_index(person_id_col_alt)[fantasy_points_col]
+    # Equal scores share their rank, so a tie for 10th place counts
+    real_top = set(scores[scores.rank(method="min", ascending=False) <= BILAN_RANKING_SIZE].index)
+
+    players = []
+    for _, row in picks.iterrows():
+        pid = row[person_id_col_alt]
+        players.append(
+            {
+                "name": row["name"],
+                "team": row["team"],
+                "opp": row["opp"],
+                "home": bool(row["home"]),
+                "pred": round(float(row["pred"]), 1),
+                "actual": int(scores[pid]) if pid in scores.index else None,
+                "top10": pid in real_top,
+            }
+        )
+
+    others = actuals[~actuals[person_id_col_alt].isin(picks[person_id_col_alt])]
+    others = _add_names(others.head(BILAN_MAX_MISSED), names, "playerSlug")
+    pred_by_player = predictions.set_index(person_id_col_alt)["pred"]
+    missed = []
+    for _, row in others.iterrows():
+        pred = pred_by_player.get(row[person_id_col_alt])
+        missed.append(
+            {
+                "short": row["short"],
+                "actual": int(row[fantasy_points_col]),
+                "pred": None if pred is None else round(float(pred), 1),
+            }
+        )
+
+    n_picks = len(players)
+    played = [p["actual"] for p in players if p["actual"] is not None]
+    n_absent = n_picks - len(played)
+    kpis = [
+        [
+            f"{sum(p['top10'] for p in players)}/{n_picks}",
+            f"de nos picks dans le vrai top {BILAN_RANKING_SIZE}",
+        ],
+        [
+            f"{sum(played) / len(played):.0f} pts" if played else "–",
+            "de moyenne pour nos picks",
+        ],
+        [str(n_absent), "pick n’a pas joué" if n_absent == 1 else "picks n’ont pas joué"]
+        if n_absent
+        else [f"{n_picks}/{n_picks}", "de nos picks ont joué"],
+    ]
+
+    note = (
+        "Écart en vert : joueur dans le vrai top 10 de la nuit. "
+        "En rouge : plus de 10 pts sous la prédiction."
+    )
+    if n_absent:
+        note += " Moyenne hors joueur absent."
+    return {
+        "type": "bilan",
+        "title": "Le bilan de la nuit",
+        "sub": f"{french_date(date)} · "
+        + _count(games[game_id_col].nunique(), "match", "matchs"),
+        "handle": CARD_HANDLE,
+        "kpis": kpis,
+        "players": players,
+        "missed": missed,
+        "note": note,
     }

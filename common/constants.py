@@ -216,6 +216,9 @@ CARD_IRREGULAR_FROM: float = 14
 CARD_OUT_MIN_AVERAGE: float = 30
 CARD_MAX_OUT: int = 6
 CARD_MAX_DOUBTFUL: int = 4
+# Bilan card
+BILAN_RANKING_SIZE: int = 10
+BILAN_MAX_MISSED: int = 3
 # Players known by another name than their last name: person_id -> short name
 CARD_SHORT_NAMES: dict[int, str] = {
     203507: "Giannis",
