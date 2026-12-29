@@ -36,7 +36,12 @@ from common.feature_engineering import (
     count_games_played,
     position_group,
 )
-from common.raw_columns import season_col
+from common.raw_columns import (
+    person_id_col,
+    person_id_col_alt,
+    season_col,
+    status_col,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -314,12 +319,17 @@ class UnifiedPredictor(metaclass=SingletonMeta):
         availability_df: pd.DataFrame,
         games_played_df: pd.DataFrame,
     ) -> None:
-        """Add a confidence score, set negative predictions to 0, and save.
+        """Add a confidence score and the player's status, set negative predictions
+        to 0, and save.
 
         confidence = play_probability × stability × sample, where
         stability = 1 − min(volatility / CONFIDENCE_MAX_VOLATILITY, 1) and
         sample = min(games_played / CONFIDENCE_SAMPLE_SIZE_CAP, 1).
         Volatility rows have no confidence.
+
+        status is the one of the availability table at the time of the run
+        (Available, Probable, Questionable or Doubtful), on every row of the
+        player. It is null if the availability is unknown.
 
         Args:
             predictions_df: Output of transform_data.
@@ -387,6 +397,16 @@ class UnifiedPredictor(metaclass=SingletonMeta):
         vol_rows["confidence"] = np.nan
 
         output_df = pd.concat([pred_rows, vol_rows], ignore_index=True)
+
+        # ── 8. Attach the status ─────────────────────────────────────────────
+        output_df[status_col] = None
+        if not availability_df.empty and status_col in availability_df.columns:
+            status = availability_df.drop_duplicates(person_id_col).set_index(
+                person_id_col
+            )[status_col]
+            output_df[status_col] = output_df[person_id_col_alt].map(status)
+        # Text even when every value is null, so that BigQuery creates a STRING
+        output_df[status_col] = output_df[status_col].astype("string")
 
         save_predictions(
             df=output_df, table_name=PredictionsFileName, mode=self.save_mode

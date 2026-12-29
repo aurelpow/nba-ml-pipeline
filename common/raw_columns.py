@@ -66,7 +66,7 @@ to_year_col: str = "to_year"
 
 # Injury and Availability columns
 raw_status_col: str = "raw_status" # availability status in raw data (e.g. "Active", "Inactive", "Retired", "Undisclosed")
-status_col: str = "status" # availability status after mapping to "available", "unavailable", "unknown"
+status_col: str = "status" # availability status after mapping: Out, Doubtful, Questionable, Probable or Available (also in the predictions)
 reason_col: str = "reason" # reason for unavailability, if known (e.g. "Injury", "Rest", "Personal", "Other")
 play_probability_col: str = "play_probability" # probability of playing, derived from availability status and other factors
 is_available_col: str = "is_available" # binary indicator of availability, derived from play_probability_col

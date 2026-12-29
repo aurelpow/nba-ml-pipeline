@@ -145,3 +145,36 @@ def parse_minutes(val):
             return float(val)  # already numeric
     except Exception:
         return 0.0  # fallback if unexpected format
+
+
+def boxscore_schedule(schedule_df: pd.DataFrame) -> pd.DataFrame:
+    """Games whose box scores are collected: regular season, playoffs and NBA Cup
+    final. The first 3 digits of the gameId give the type.
+
+    Args:
+        schedule_df (pd.DataFrame): Schedule table.
+
+    Returns:
+        pd.DataFrame: One row per game, with the column names of the box scores.
+    """
+    game_id = schedule_df["gameId"].astype(str).str.zfill(10)
+    games_df = schedule_df.assign(
+        gameId=game_id,
+        is_regular_season=game_id.str.startswith("002"),
+        is_playoffs=game_id.str.startswith("004"),
+        is_cup_final=game_id.str.startswith("006"),
+    )
+    flags = ["is_regular_season", "is_playoffs", "is_cup_final"]
+    games_df = games_df[games_df[flags].any(axis=1)]
+
+    columns = {
+        "gameId": "game_id",
+        "gameDate": "game_date",
+        "homeTeam_teamId": "home_team_id",
+        "homeTeam_teamTricode": "home_team_tricode",
+        "awayTeam_teamId": "visitor_team_id",
+        "awayTeam_teamTricode": "visitor_team_tricode",
+        "gameStatus": "game_status",
+        "gameStatusText": "game_status_text",
+    }
+    return games_df.rename(columns=columns)[[*columns.values(), *flags]]
