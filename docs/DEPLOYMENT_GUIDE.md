@@ -94,5 +94,6 @@ gcloud storage ls -l gs://ml-nba-project-models-prod/models_trained/
 
 - `run_cloud_job_*.sh` can print the logs of an older execution; the pass / fail result is right.
 - `ENV=dev: refusing to write ...` (`DevWriteError`): a dev run tried to write to the source dataset or outside `MODEL_BUCKET`. Check `BQ_OUTPUT_DATASET`, `MODEL_BUCKET` and `MODEL_PATH` on the job.
+- `NBA API failed (...): continuing with the saved schedule`: the schedule call failed 5 times, so the run used the schedule saved by an earlier run. Last night's games are still marked as not finished in it, so their box scores are collected by the next run, and that night is not evaluated. To evaluate it afterwards: `python main.py -p post_evaluation -d <date> -sm bq`. If the saved schedule is more than 2 days old (`MAX_SCHEDULE_AGE_DAYS`), the run stops instead.
 - `407 Proxy Authentication Required`: the proxy credentials (secrets `nba-proxy-user`, `nba-proxy-pass`) are wrong or the plan is used up. Jobs read the latest secret version, so a new version works on the next run.
 - Permission errors in Jenkins builds: see [JENKINS_SETUP.md](JENKINS_SETUP.md).

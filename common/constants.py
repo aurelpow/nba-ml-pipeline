@@ -7,6 +7,9 @@ max_retries: int = 3
 # Delay between retries in seconds
 retry_delay: int = 10
 
+# When the NBA API fails, the run continues with the saved schedule up to this age
+MAX_SCHEDULE_AGE_DAYS: int = 2
+
 # Season types aggregated by the one-shot historic TTFL max collector
 HISTORIC_TTFL_SEASON_TYPES: list[str] = ["Regular Season", "Playoffs"]
 
