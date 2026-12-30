@@ -52,6 +52,8 @@ svg{display:block}
 .kp div{background:#161D3D;border-radius:10px;padding:16px 20px 18px;font-size:25px;line-height:1.25;color:var(--mute)}
 .kp strong{display:block;font:700 72px/1 'Barlow Condensed',sans-serif;color:var(--fg);margin-bottom:6px}
 .hit{color:var(--ok)}.miss{color:var(--red)}
+.star{display:inline-block;width:.8em;height:.8em;vertical-align:-.06em;fill:#FFC53D}
+.real{display:flex;align-items:center;justify-content:flex-end;gap:10px}.real .star{width:28px;height:28px}.kp .star{width:44px;height:44px;vertical-align:4px}
 footer{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin-top:18px;font-size:23px;line-height:1.4;color:var(--mute)}
 footer>div:first-child{white-space:pre-line}
 footer .h{color:var(--fg);font-weight:600;white-space:nowrap;font-size:26px}
@@ -63,6 +65,10 @@ footer .h{color:var(--fg);font-weight:600;white-space:nowrap;font-size:26px}
 <script>
 const D = JSON.parse(document.getElementById('data').textContent);
 const T = {ATL:['#C8102E','#fff'],BOS:['#007A33','#fff'],BKN:['#fff','#000'],CHA:['#00788C','#fff'],CHI:['#CE1141','#fff'],CLE:['#860038','#FDBB30'],DAL:['#00538C','#fff'],DEN:['#FEC524','#0E2240'],DET:['#C8102E','#fff'],GSW:['#1D428A','#FFC72C'],HOU:['#CE1141','#fff'],IND:['#FDBB30','#002D62'],LAC:['#C8102E','#fff'],LAL:['#552583','#FDB927'],MEM:['#5D76A9','#fff'],MIA:['#98002E','#F9A01B'],MIL:['#00471B','#EEE1C6'],MIN:['#236192','#fff'],NOP:['#85714D','#fff'],NYK:['#F58426','#00326B'],OKC:['#007AC1','#fff'],ORL:['#0077C0','#fff'],PHI:['#006BB6','#fff'],PHX:['#E56020','#1D1160'],POR:['#E03A3E','#fff'],SAC:['#5A2D81','#fff'],SAS:['#C4CED4','#000'],TOR:['#CE1141','#fff'],UTA:['#F9A01B','#002B5C'],WAS:['#E31837','#fff']};
+// Drawn, because the fonts have no star
+const star = () => { const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'star'); p.setAttribute('d', 'M12 1.5l3.2 6.9 7.3.9-5.4 5.1 1.4 7.4L12 18.1l-6.5 3.7 1.4-7.4L1.5 9.3l7.3-.9z'); s.append(p); return s; };
+const starred = (t) => t.split('★').flatMap((x, i) => i ? [star(), x] : [x]);
 const card = document.getElementById('card'); card.className = D.type;
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c; if (txt !== undefined) e.textContent = txt; return e; };
 const fr = (x) => x.toFixed(1).replace('.', ',');
@@ -107,14 +113,14 @@ if (D.type === 'pred') {
   if (unsure.length) st.append(add(el('div'), el('b', 'p', 'À surveiller : '), ...items(unsure.map((p) => `${p.short} (${p.status})`))));
   if (st.children.length) card.append(st);
 } else {
-  const k = el('div', 'kp'); D.kpis.forEach(([v, t]) => k.append(add(el('div'), el('strong', '', v), t))); card.append(k);
+  const k = el('div', 'kp'); D.kpis.forEach(([v, t]) => k.append(add(el('div'), add(el('strong'), ...starred(v)), t))); card.append(k);
   card.append(heads([['', ''], ['', ''], ['Notre top 10', 'l'], ['Prédit', ''], ['Réel', ''], ['Écart', '']]));
   D.players.forEach((p, i) => { const out = p.actual === null, d = out ? 0 : p.actual - p.pred;
-    rows.append(add(el('div', 'row'), el('div', 'rk', i + 1), chip(p.team), who(p), el('div', 'num', fr(p.pred)), el('div', out ? 'num' : 'big', out ? 'absent' : p.actual),
-      el('div', 'num ' + (out ? '' : p.top10 ? 'hit' : Math.abs(d) > 10 && d < 0 ? 'miss' : ''), out ? '–' : (d >= 0 ? '+' : '−') + fr(Math.abs(d))))); });
+    rows.append(add(el('div', 'row'), el('div', 'rk', i + 1), chip(p.team), who(p), el('div', 'num', fr(p.pred)), add(el('div', 'real'), ...(p.top10 ? [star()] : []), el('div', out ? 'num' : 'big', out ? 'absent' : p.actual)),
+      el('div', 'num' + (out ? '' : d >= 0 ? ' hit' : ' miss'), out ? '–' : (d >= 0 ? '+' : '−') + fr(Math.abs(d))))); });
   card.append(rows, add(el('div', 'st'), add(el('div'), el('b', 'o', 'Pas vus venir : '), ...items(D.missed.map((p) => `${p.short} ${p.actual} (${p.pred === null ? 'non prédit' : 'prédit ' + Math.round(p.pred)})`)))));
 }
-card.append(add(el('footer'), el('div', '', D.note), el('div', 'h', D.handle)));
+card.append(add(el('footer'), add(el('div'), ...starred(D.note)), el('div', 'h', D.handle)));
 document.fonts.ready.then(() => {
   // Long names: shrink the text instead of cutting it
   document.querySelectorAll('.nm').forEach((n) => { let f = 42; while (n.scrollWidth > n.clientWidth && f > 30) n.style.fontSize = --f + 'px'; });

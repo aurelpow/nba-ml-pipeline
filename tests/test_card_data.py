@@ -311,9 +311,10 @@ class TestBilanCard(unittest.TestCase):
         )
         # Real top 10: players 12 to 3. Ours: players 1 to 10.
         self.assertEqual([p["top10"] for p in card["players"]], [False] * 2 + [True] * 8)
-        self.assertEqual(card["kpis"][0][0], "8/10")
+        self.assertEqual(card["kpis"][0][0], "8/10 ★")
         self.assertEqual(card["kpis"][1][0], "36 pts")
-        self.assertEqual(card["kpis"][2], ["10/10", "de nos picks ont joué"])
+        # All the predicted players who played, not only our top 10
+        self.assertEqual(card["kpis"][2], ["7,7 pts", "d’erreur en moyenne sur 13 joueurs"])
         self.assertEqual(
             card["missed"][:2],
             [{"short": "Name12", "actual": 42, "pred": 38.0},
@@ -327,12 +328,14 @@ class TestBilanCard(unittest.TestCase):
         card = self.build()
         self.assertIsNone(card["players"][0]["actual"])
         self.assertFalse(card["players"][0]["top10"])
-        self.assertEqual(card["kpis"][2], ["1", "pick n’a pas joué"])
+        self.assertEqual(card["kpis"][2], ["6,8 pts", "d’erreur en moyenne sur 12 joueurs"])
         self.assertIn("hors joueur absent", card["note"])
 
-        del scores[2]
-        self.tables["boxscore"] = self.box(scores)
-        self.assertEqual(self.build()["kpis"][2], ["2", "picks n’ont pas joué"])
+        # Nobody we predicted has played
+        self.tables["boxscore"] = self.box({i: -1 for i in self.IDS} | {60: 20, 61: 20})
+        self.tables["boxscore"].loc[lambda box: box["personId"] == 61, "gameId"] = LATE
+        kpis = self.build()["kpis"]
+        self.assertEqual([value for value, _ in kpis], ["0/10 ★", "–", "–"])
 
     def test_doubtful_and_not_predicted(self):
         """Never in our top 10, but they can be in the missed ones."""
@@ -352,7 +355,7 @@ class TestBilanCard(unittest.TestCase):
     def test_tie(self):
         """Players level with the 10th score are all in the real top 10."""
         self.tables["boxscore"] = self.box({i: 30 for i in self.IDS} | {50: 1})
-        self.assertEqual(self.build()["kpis"][0][0], "10/10")
+        self.assertEqual(self.build()["kpis"][0][0], "10/10 ★")
 
     def test_nothing_to_show(self):
         self.assertIsNone(build_bilan_card(self.tables, "2026-12-24"))

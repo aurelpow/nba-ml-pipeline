@@ -20,6 +20,8 @@ Predictions card:
 
 Bilan card:
 - A pick that did not play is shown as "absent" and counts as a miss. The average leaves it out.
+- The average error covers all the predicted players who played, not only our top 10. It is the global MAE of `post_evaluation`. The error on our top 10 is usually higher, as better players have a wider range of scores.
+- The colour of the gap is its sign: green for better than predicted, red for worse. The star marks the picks in the real top 10.
 - "Pas vus venir": the 3 best real scores outside our top 10. A Doubtful player can be there.
 - Players level with the 10th real score all count as top 10.
 - No card if a box score of the night is missing: its players would look absent. Once it is collected, run `bilan_card` again for that date.

@@ -410,26 +410,27 @@ def build_bilan_card(tables: dict[str, pd.DataFrame], date: str) -> dict | None:
     n_picks = len(players)
     played = [p["actual"] for p in players if p["actual"] is not None]
     n_absent = n_picks - len(played)
+    # Over all the predicted players who played, like the MAE of post_evaluation
+    errors = (scores - pred_by_player).abs().dropna()
     kpis = [
         [
-            f"{sum(p['top10'] for p in players)}/{n_picks}",
+            f"{sum(p['top10'] for p in players)}/{n_picks} ★",
             f"de nos picks dans le vrai top {BILAN_RANKING_SIZE}",
         ],
         [
             f"{sum(played) / len(played):.0f} pts" if played else "–",
             "de moyenne pour nos picks",
         ],
-        [str(n_absent), "pick n’a pas joué" if n_absent == 1 else "picks n’ont pas joué"]
-        if n_absent
-        else [f"{n_picks}/{n_picks}", "de nos picks ont joué"],
+        [
+            f"{errors.mean():.1f} pts".replace(".", ",") if len(errors) else "–",
+            f"d’erreur en moyenne sur {_count(len(errors), 'joueur', 'joueurs')}",
+        ],
     ]
 
-    note = (
-        "Écart en vert : joueur dans le vrai top 10 de la nuit. "
-        "En rouge : plus de 10 pts sous la prédiction."
-    )
+    note = "★ : dans le vrai top 10 de la nuit."
     if n_absent:
         note += " Moyenne hors joueur absent."
+    note += "\nÉcart en vert : mieux que prédit. En rouge : moins bien."
     return {
         "type": "bilan",
         "title": "Le bilan de la nuit",

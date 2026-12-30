@@ -39,17 +39,17 @@ def bilan_card():
         "title": "Le bilan de la nuit",
         "sub": "Mercredi 30 décembre · 12 matchs",
         "handle": "@aureldata",
-        "kpis": [["10/10", "de nos picks dans le vrai top 10"],
+        "kpis": [["10/10 ★", "de nos picks dans le vrai top 10"],
                  ["40 pts", "de moyenne pour nos picks"],
-                 ["2", "picks n’ont pas joué"]],
+                 ["10,5 pts", "d’erreur en moyenne sur 202 joueurs"]],
         "players": [
             {"name": LONG_NAMES[i % 3][0], "team": "OKC", "opp": "PHX", "home": True,
              "pred": 40.1, "actual": None if i < 2 else 60, "top10": i >= 2}
             for i in range(10)
         ],
         "missed": [{"short": short, "actual": 60, "pred": None} for _, short in LONG_NAMES],
-        "note": "Écart en vert : joueur dans le vrai top 10 de la nuit. En rouge : plus "
-                "de 10 pts sous la prédiction. Moyenne hors joueur absent.",
+        "note": "★ : dans le vrai top 10 de la nuit. Moyenne hors joueur absent.\n"
+                "Écart en vert : mieux que prédit. En rouge : moins bien.",
     }
 
 
@@ -115,6 +115,33 @@ class TestRenderCard(unittest.TestCase):
         self.assertEqual(badges[:4], ["Questionable", "Probable", "", "Questionable"])
         for text in ("Out : ", "Doubtful : ", "(Questionable)"):
             self.assertIn(text, injuries)
+
+    def test_bilan_marks(self):
+        """The colour is the sign of the gap, the star is the real top 10."""
+        from playwright.sync_api import sync_playwright
+
+        card = bilan_card()
+        results = [(43, True), (30, False), (60, False), (39, True), (None, False)]
+        for player, (actual, top10) in zip(card["players"], results):
+            player.update(actual=actual, top10=top10)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.set_content(card_html(card))
+            marks = page.locator(".row").evaluate_all(
+                "rows => rows.map(r => [r.lastChild.className, !!r.querySelector('.star')])"
+            )
+            text = page.locator("#card").inner_text()
+            stars = page.locator(".kp .star, footer .star").count()
+            browser.close()
+        self.assertEqual(
+            marks[:5],
+            [["num hit", True], ["num miss", False], ["num hit", False],
+             ["num miss", True], ["num", False]],
+        )
+        # Drawn, because the image has no font with this character
+        self.assertNotIn("★", text)
+        self.assertEqual(stars, 2)
 
 
 if __name__ == "__main__":
