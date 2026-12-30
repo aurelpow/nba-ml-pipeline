@@ -9,7 +9,7 @@ The pipeline runs as Cloud Run jobs in the GCP project `ml-nba-project` (region 
 | Branches | `dev`, `hotfix-*`, `feature/*` | `master` |
 | Image tag | `develop` | `latest` |
 | Cloud Run jobs | `nba-training-develop`, `nba-post-evaluation-develop` | `nba-training-prod` |
-| Schedule (09:00 Europe/Madrid) | none | `nba-ml-daily` Tuesday to Sunday; `nba-ml-weekly-tuning` on Monday, with tuning |
+| Schedule (09:00 Europe/Madrid) | none | `nba-ml-daily`, every day |
 | `ENV` | `dev` | `prod` |
 | Service account | `nba-pipeline-dev` | `nba-pipeline-prod` |
 | Raw tables read from | `nba_dataset` (read-only) | `nba_dataset` |
@@ -18,7 +18,14 @@ The pipeline runs as Cloud Run jobs in the GCP project `ml-nba-project` (region 
 
 Each job runs [scripts/run_all.sh](../scripts/run_all.sh) and trains both targets. Models are saved as `points_model.pkl` and `fantasy_points_model.pkl`; the buckets keep 30 previous versions of each.
 
-The Monday run in production tunes the hyperparameters: its scheduler overrides `TUNE_PARAMS=true` for that run, while the job itself keeps `false`. The other runs reuse the tuned params stored with the model. Tuning took the run from about 9 to 37 minutes (December 2026; the job timeout is 60). A Monday without games skips training, so the previous tuned params stay in use.
+No scheduled run tunes the hyperparameters. A Monday run did in December 2026: it took 37 minutes instead of 9 and was not more accurate (see [fantasy_points_model.md](fantasy_points_model.md#results)).
+
+An untuned run reuses the params of the saved model if they came from tuning. To go back to the defaults after a tuning run, delete the saved models; the next run trains with `DEFAULT_PARAMS`. The bucket keeps the deleted versions.
+
+```bash
+gcloud storage rm gs://ml-nba-project-models-prod/models_trained/points_model.pkl \
+  gs://ml-nba-project-models-prod/models_trained/fantasy_points_model.pkl
+```
 
 [common/config.py](../common/config.py) picks the environment from these variables. The defaults are the production values:
 
@@ -94,5 +101,6 @@ gcloud storage ls -l gs://ml-nba-project-models-prod/models_trained/
 
 - `run_cloud_job_*.sh` can print the logs of an older execution; the pass / fail result is right.
 - `ENV=dev: refusing to write ...` (`DevWriteError`): a dev run tried to write to the source dataset or outside `MODEL_BUCKET`. Check `BQ_OUTPUT_DATASET`, `MODEL_BUCKET` and `MODEL_PATH` on the job.
+- `NBA API failed (...): continuing with the saved schedule`: the schedule call failed 5 times, so the run used the schedule saved by an earlier run. Last night's games are still marked as not finished in it, so their box scores are collected by the next run, and that night is not evaluated. To evaluate it afterwards: `python main.py -p post_evaluation -d <date> -sm bq`. If the saved schedule is more than 2 days old (`MAX_SCHEDULE_AGE_DAYS`), the run stops instead.
 - `407 Proxy Authentication Required`: the proxy credentials (secrets `nba-proxy-user`, `nba-proxy-pass`) are wrong or the plan is used up. Jobs read the latest secret version, so a new version works on the next run.
 - Permission errors in Jenkins builds: see [JENKINS_SETUP.md](JENKINS_SETUP.md).
