@@ -237,7 +237,8 @@ def _relative_volatility(volatility: float, average: float | None) -> float | No
     """
     if pd.isna(volatility) or average is None or average <= 0:
         return None
-    return round(float(volatility / average), 3)
+    # Not rounded: 39.98% must stay under the 40% threshold
+    return float(volatility / average)
 
 
 def build_predictions_card(

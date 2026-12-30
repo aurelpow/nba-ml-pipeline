@@ -230,8 +230,19 @@ class TestPredictionsCard(unittest.TestCase):
             + [score(14, 30, YESTERDAY)]
         )
         card = self.build()
-        self.assertEqual([p["volatility"] for p in card["players"]], [0.273, 0.5, None, None])
+        volatility = [p["volatility"] for p in card["players"]]
+        self.assertAlmostEqual(volatility[0], 15 / 55)
+        self.assertEqual(volatility[1:], [0.5, None, None])
         self.assertEqual(card["irregular_from"], 0.4)
+
+        # 39.98% is under the threshold, 40% is not
+        for spread, irregular in ((19.99, False), (20.0, True)):
+            self.tables["predictions"] = flat([prediction(12, DEN, 28.0, volatility=spread)])
+            self.tables["boxscore"] = pd.DataFrame([score(12, 50, YESTERDAY)])
+            card = self.build()
+            self.assertEqual(
+                card["players"][0]["volatility"] >= card["irregular_from"], irregular
+            )
 
     def test_started_games(self):
         """The players of a game that has started are left out everywhere."""
