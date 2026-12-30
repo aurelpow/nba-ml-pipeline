@@ -354,6 +354,19 @@ class TestModelBucketGuard(unittest.TestCase):
             _check_model_bucket("legacy-bucket")
 
 
+class TestStrictLoad(unittest.TestCase):
+    @patch("common.io_utils.bigquery.Client")
+    def test_bigquery(self, mock_client):
+        """A missing table is empty. Another error is raised, only if strict."""
+        list_rows = mock_client.return_value.list_rows
+        list_rows.side_effect = NotFound("no table")
+        self.assertTrue(load_data(PredictionsFileName, mode="bq", strict=True).empty)
+        list_rows.side_effect = ConnectionError("network")
+        self.assertTrue(load_data(PredictionsFileName, mode="bq").empty)
+        with self.assertRaises(ConnectionError):
+            load_data(PredictionsFileName, mode="bq", strict=True)
+
+
 class TestNoHardcodedDataset(unittest.TestCase):
     def test_sources(self):
         allowed = {REPO_ROOT / "common" / "config.py"}

@@ -116,7 +116,7 @@ class CardPublisher:
 
     def _build(self) -> dict | None:
         tables = {
-            key: load_data(name, mode=self.save_mode)
+            key: load_data(name, mode=self.save_mode, strict=True)
             for key, name in _TABLES[self.card_type].items()
         }
         if self.card_type == BILAN_CARD:
@@ -177,7 +177,8 @@ class CardPublisher:
             )
             return False
 
-        posted = load_data(DiscordCardsFileName, mode=self.save_mode)
+        # An unreadable history must not look empty: the card would be posted twice
+        posted = load_data(DiscordCardsFileName, mode=self.save_mode, strict=True)
         last = self._last_posted(posted)
         if last is not None and not has_changed(last, content):
             logger.info("The %s card of %s has not changed", self.card_type, self.date)

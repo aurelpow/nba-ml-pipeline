@@ -36,6 +36,8 @@ Each posted card is saved in the output table `nba_discord_cards` (`card_type`, 
 - predictions: posted again if the players of the top 15 or their status changed, or if a new player is named Out or Doubtful. Different scores or a different order are not enough;
 - bilan: posted again if anything changed.
 
+If a table cannot be read, no card is posted. A table that does not exist yet counts as empty.
+
 To force a post, delete the rows of that card and day from the table.
 
 ## Webhook

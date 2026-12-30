@@ -138,6 +138,25 @@ class TestCardPublisher(unittest.TestCase):
         self.send.return_value = True
         self.assertTrue(self.publish())
 
+    def test_unreadable_history(self):
+        """Not posted a second time, and the history is kept."""
+        self.assertTrue(self.publish())
+        history = pathlib.Path("databases/nba_discord_cards.csv")
+        saved = history.read_bytes()
+        with patch("common.io_utils.pd.read_csv", side_effect=OSError("disk")):
+            with self.assertLogs("src.cards.publisher", "ERROR"):
+                self.assertFalse(self.publish())
+        self.assertEqual(self.send.call_count, 1)
+        self.assertEqual(history.read_bytes(), saved)
+
+    def test_unreadable_table(self):
+        """Without the injuries, an Out player could be ranked."""
+        pathlib.Path("databases/nba_player_availability.csv").write_text("status\nOut\n")
+        with patch("common.io_utils.pd.read_csv", side_effect=OSError("disk")):
+            with self.assertLogs("src.cards.publisher", "ERROR"):
+                self.assertFalse(self.publish())
+        self.send.assert_not_called()
+
     def test_empty_night(self):
         self.build.return_value = None
         self.assertFalse(self.publish())
