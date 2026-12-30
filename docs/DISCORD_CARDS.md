@@ -13,6 +13,7 @@ The code is in [src/cards/](../src/cards/): `card_data.py` builds the content, `
 
 Predictions card:
 - Ranking on the predicted TTFL score (Measure 2). Doubtful players are never ranked: the 4 highest predictions are listed apart. Out players are named if they average at least 30 TTFL this season (6 at most).
+- The status is the one of the availability table of the day, if it changed since the predictions were made.
 - The statuses keep the words of the injury report: Out, Doubtful, Questionable, Probable. The Doubtful line only appears if the report has a Doubtful player with a prediction.
 - "Irrégulier" when the volatility (Measure 4, the spread of the last 20 scores) is at least 40% of the average of those games. Over 59 nights of 2026-27 (881 predictions of the nightly top 15), these players scored under 20 in 19% of their games, against 10% for the others. A limit in points (14) gave 13% against 15%, and flagged the best players for their big nights.
 - The players of a game that has started are left out, and the subtitle says how many games have started.

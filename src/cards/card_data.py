@@ -269,9 +269,12 @@ def build_predictions_card(
     names = _player_names(tables["players"])
     predictions = _fantasy_predictions(tables["predictions"], games, names)
     if not availability.empty:
-        # Out since the predictions were made
-        out_ids = availability.loc[availability[status_col] == "Out", person_id_col]
-        predictions = predictions[~predictions[person_id_col_alt].isin(out_ids)]
+        # The status may have changed since the predictions were made
+        latest = availability.drop_duplicates(person_id_col, keep="last")
+        latest = latest.set_index(person_id_col)[status_col]
+        predictions[status_col] = (
+            predictions[person_id_col_alt].map(latest).fillna(predictions[status_col])
+        )
     doubtful = predictions[predictions[status_col] == "Doubtful"].head(CARD_MAX_DOUBTFUL)
     ranking = predictions[~predictions[status_col].isin(["Out", "Doubtful"])]
     ranking = ranking.head(CARD_RANKING_SIZE)

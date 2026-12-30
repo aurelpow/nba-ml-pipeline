@@ -173,6 +173,21 @@ class TestPredictionsCard(unittest.TestCase):
         self.tables["availability"] = availability([(12, DEN, "Out")], date=YESTERDAY)
         self.assertIn("J. Murray", self.names(self.build()))
 
+    def test_status_since_the_predictions(self):
+        """The latest status of the day replaces the one saved with the prediction."""
+        latest = [(203507, MIA, "Doubtful"), (12, DEN, "Available"), (13, LAL, "Questionable")]
+        self.tables["availability"] = availability(latest)
+        card = self.build()
+        self.assertEqual(
+            [(p["short"], p["status"]) for p in card["players"]],
+            [("Dončić", "Questionable"), ("J. Murray", "Available"), ("Miller", "Probable")],
+        )
+        self.assertEqual(card["doubtful"], [{"short": "Giannis", "pred": 47.7}])
+
+        # The one of another day does not
+        self.tables["availability"] = availability(latest, date=YESTERDAY)
+        self.assertEqual(self.names(self.build()), ["Giannis", "J. Murray", "Miller"])
+
     def test_limits(self):
         ids = range(100, 140)
         self.tables["players"] = pd.DataFrame(
