@@ -48,9 +48,9 @@ echo ""
 echo "🚀 Starting job execution..."
 gcloud run jobs execute ${JOB_NAME} \
   --region=${REGION} \
-  --project=${PROJECT_ID}
+  --project=${PROJECT_ID} \
+  --wait
 
-echo "✅ Job execution started!"
 echo ""
 echo "📊 View logs (if job fails):"
 echo "   gcloud beta run jobs executions logs \$(gcloud run jobs executions list --job=${JOB_NAME} --region=${REGION} --limit=1 --format='value(name)') --region=${REGION}"

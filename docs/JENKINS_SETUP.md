@@ -13,7 +13,7 @@ The root [Jenkinsfile](../Jenkinsfile) runs these stages:
 | Quality Check | `flake8` (non-blocking) |
 | Unit Tests | `pytest tests/` |
 | Deploy & Create Job | `scripts/deploy_<env>.sh` (Cloud Build to Artifact Registry), then `scripts/create_cloud_run_job_<env>.sh` |
-| Smoke Test | `scripts/run_cloud_job_<env>.sh` executes the Cloud Run Job and prints its logs |
+| Smoke Test | `scripts/run_cloud_job_<env>.sh` executes the Cloud Run Job, waits for it to end (about 8 minutes) and prints its logs. The build fails if the run fails |
 
 Branch to environment mapping:
 
