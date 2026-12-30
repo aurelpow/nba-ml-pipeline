@@ -16,6 +16,7 @@ opponent_id_col_alt: str = "opponentId"
 game_date_col: str = "game_date"          # snake_case — boxscore tables
 game_date_col_alt: str = "gameDate"       # camelCase  — schedule + predictions
 report_date_col: str = "report_date"
+report_time_col: str = "report_time"      # when the NBA published the injury report, UTC
 
 # Names and identifiers
 player_name_col: str = "player_name"

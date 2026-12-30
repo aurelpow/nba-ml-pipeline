@@ -329,6 +329,23 @@ class TestInjuryReportCollectorRun(unittest.TestCase):
         saved_df = mock_save.call_args[0][0]
         self.assertIsInstance(saved_df, pd.DataFrame)
         self.assertFalse(saved_df.empty)
+        # First report tried: 2:00 am in New York
+        expected = pd.Timestamp(f"{self.today_iso} 02:00", tz="America/New_York")
+        self.assertEqual(saved_df["report_time"].iloc[0], expected)
+
+    def test_report_time(self):
+        from src.data_collectors.get_injury_report import report_time_from_url
+
+        base = "https://ak-static.cms.nba.com/referee/injury/Injury-Report_"
+        cases = {
+            "2026-12-29_06_00AM": "2026-12-29 11:00",  # winter: UTC-5
+            "2026-04-10_05_15PM": "2026-04-10 21:15",  # summer: UTC-4
+            "2026-12-29_12_00PM": "2026-12-29 17:00",
+        }
+        for stamp, utc in cases.items():
+            self.assertEqual(
+                report_time_from_url(f"{base}{stamp}.pdf"), pd.Timestamp(utc, tz="UTC")
+            )
 
     @patch("src.data_collectors.get_injury_report.save_database")
     @patch("src.data_collectors.get_injury_report.requests.head")

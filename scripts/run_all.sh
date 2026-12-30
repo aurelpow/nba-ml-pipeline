@@ -17,6 +17,8 @@ set -euo pipefail
 : "${NBA_PROXY_PASS:=}"
 : "${DISCORD_WEBHOOK_URL:=}"
 export NBA_PROXY_USER NBA_PROXY_PASS DISCORD_WEBHOOK_URL PYTHONUNBUFFERED=1
+# DISCORD_CARDS_WEBHOOK_URL (community channel) is read by the cards themselves.
+# It is a secret: never print it or pass it as an argument.
 
 # If DATE not provided, use "today" in Europe/Madrid
 if [ -z "${DATE:-}" ]; then
@@ -44,6 +46,16 @@ fi
 ts() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 log() { echo "[$(ts)] $*"; }
 trap 'echo "[ERROR $(ts)] Failed at line $LINENO"; exit 1' ERR
+
+# Post a card on Discord. A failure is logged and never stops the pipeline.
+post_card() {
+  log "➡️ Running $1 for $2..."
+  if python main.py -p "$1" -sm "$SAVE_MODE" -d "$2"; then
+    log "✅ Finished $1"
+  else
+    log "⚠️  $1 failed, the pipeline continues"
+  fi
+}
 
 
 # ---- main ----
@@ -80,6 +92,8 @@ if [ -n "${DISCORD_WEBHOOK_URL:-}" ]; then
 fi
 python main.py "${POST_EVALUATION_ARGS[@]}"
 log "✅ Finished post_evaluation"
+
+post_card bilan_card "$EVAL_DATE"
 
 # ── 3. Games gate ─────────────────────────────────────────────────────────────
 # Exit code 2 = no games for DATE → nothing to collect, train, or predict.
@@ -143,5 +157,7 @@ log "✅ Finished get_predictions_stats_points"
 log "➡️ Running get_predictions_fantasy_points..."
 python main.py -p get_predictions_fantasy_points -sm "$SAVE_MODE" -d "$DATE" -m "$MODEL_PATH"
 log "✅ Finished get_predictions_fantasy_points"
+
+post_card predictions_card "$DATE"
 
 log "✅ All processes completed.✅"

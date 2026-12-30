@@ -94,6 +94,8 @@ export TUNE_PARAMS="false"               # Enable hyperparameter tuning (true/fa
 export NBA_PROXY_USER_SECRET="nba-proxy-user"
 export NBA_PROXY_PASS_SECRET="nba-proxy-pass"
 export DISCORD_WEBHOOK_URL_SECRET="discord-webhook-url"
+export DISCORD_CARDS_WEBHOOK_URL_SECRET="discord-cards-webhook-url"          # community channel
+export DISCORD_CARDS_WEBHOOK_URL_SECRET_DEV="discord-cards-webhook-url-dev"  # test channel
 
 # 📁 Git & Project Settings
 export PROJECT_DIR="$HOME/nba_project_ML"        # REPLACE: Use $HOME or absolute path
