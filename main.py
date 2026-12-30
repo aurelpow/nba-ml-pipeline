@@ -81,6 +81,8 @@ def main():
         "get_predictions_stats_points",
         "get_predictions_fantasy_points",
         "post_evaluation",
+        "predictions_card",
+        "bilan_card",
         "show_config",
     ]
 
@@ -230,6 +232,18 @@ def main():
             date=date,
             save_mode=save_mode,
             webhook_url=discord_webhook_url,
+        ).run()
+
+    elif process_name in ("predictions_card", "bilan_card"):
+        if not date:
+            logging.error(f"{process_name} requires -d <YYYY-MM-DD>")
+            sys.exit(1)
+        from src.cards.publisher import CardPublisher
+        print(f"Running process: {process_name} with date: {date}")
+        CardPublisher(
+            card_type=process_name.removesuffix("_card"),
+            date=date,
+            save_mode=save_mode,
         ).run()
 
     # print the time taken to run the process

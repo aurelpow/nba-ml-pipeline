@@ -13,7 +13,7 @@ module "nba_env" {
   model_path        = var.prod_model_path
   image             = var.image
 
-  secret_ids       = ["nba-proxy-user", "nba-proxy-pass", "discord-webhook-url"]
+  secret_ids       = ["nba-proxy-user", "nba-proxy-pass", "discord-webhook-url", "discord-cards-webhook-url"]
   deployer_members = var.deployer_members
 
   jobs = {
@@ -28,9 +28,10 @@ module "nba_env" {
         TUNE_PARAMS = var.tune_params
       }
       secrets = {
-        DISCORD_WEBHOOK_URL = "discord-webhook-url"
-        NBA_PROXY_PASS      = "nba-proxy-pass"
-        NBA_PROXY_USER      = "nba-proxy-user"
+        DISCORD_CARDS_WEBHOOK_URL = "discord-cards-webhook-url"
+        DISCORD_WEBHOOK_URL       = "discord-webhook-url"
+        NBA_PROXY_PASS            = "nba-proxy-pass"
+        NBA_PROXY_USER            = "nba-proxy-user"
       }
     }
   }

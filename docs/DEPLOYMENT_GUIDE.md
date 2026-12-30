@@ -34,7 +34,7 @@ gcloud storage rm gs://ml-nba-project-models-prod/models_trained/points_model.pk
 | `ENV` | `prod` | `prod` or `dev`; anything else fails at startup |
 | `GCP_PROJECT_ID` | `ml-nba-project` | project of the datasets |
 | `BQ_SOURCE_DATASET` | `nba_dataset` | raw tables (box scores, players, schedule, injuries...) |
-| `BQ_OUTPUT_DATASET` | `nba_dataset` | predictions, training metrics, evaluations |
+| `BQ_OUTPUT_DATASET` | `nba_dataset` | predictions, training metrics, evaluations, posted cards |
 | `MODEL_BUCKET` | | in dev, the only bucket models can be written to |
 | `ALLOW_DEV_RAW_WRITES` | `false` | in dev, run the collectors and write the raw tables to `BQ_OUTPUT_DATASET` |
 
@@ -103,4 +103,5 @@ gcloud storage ls -l gs://ml-nba-project-models-prod/models_trained/
 - `ENV=dev: refusing to write ...` (`DevWriteError`): a dev run tried to write to the source dataset or outside `MODEL_BUCKET`. Check `BQ_OUTPUT_DATASET`, `MODEL_BUCKET` and `MODEL_PATH` on the job.
 - `NBA API failed (...): continuing with the saved schedule`: the schedule call failed 5 times, so the run used the schedule saved by an earlier run. Last night's games are still marked as not finished in it, so their box scores are collected by the next run, and that night is not evaluated. To evaluate it afterwards: `python main.py -p post_evaluation -d <date> -sm bq`. If the saved schedule is more than 2 days old (`MAX_SCHEDULE_AGE_DAYS`), the run stops instead.
 - `407 Proxy Authentication Required`: the proxy credentials (secrets `nba-proxy-user`, `nba-proxy-pass`) are wrong or the plan is used up. Jobs read the latest secret version, so a new version works on the next run.
+- The deploy fails on `discord-cards-webhook-url` or `discord-cards-webhook-url-dev`: the secret does not exist or the job's service account cannot read it. See [DISCORD_CARDS.md](DISCORD_CARDS.md#webhook).
 - Permission errors in Jenkins builds: see [JENKINS_SETUP.md](JENKINS_SETUP.md).

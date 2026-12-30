@@ -33,6 +33,8 @@ EvaluationFileName: str = "nba_model_evaluation"
 EvaluationDetailFileName: str = "nba_model_evaluation_detail"
 # One-shot table: career-high TTFL score per player in past seasons
 HistoricTtflMaxFileName: str = "nba_historic_ttfl_max"
+# Content of the cards posted on Discord, one row per post
+DiscordCardsFileName: str = "nba_discord_cards"
 
 # Define the path to the databases folder.
 databases_path: str = "databases/"
@@ -57,6 +59,7 @@ TABLE_KINDS: dict[str, str] = {
     MetricsFileName: TABLE_KIND_OUTPUT,
     EvaluationFileName: TABLE_KIND_OUTPUT,
     EvaluationDetailFileName: TABLE_KIND_OUTPUT,
+    DiscordCardsFileName: TABLE_KIND_OUTPUT,
 }
 
 # Nullable column recording which environment wrote an output row.
@@ -435,15 +438,17 @@ def save_predictions(df: pd.DataFrame, table_name: str, mode: str = "bq") -> Non
     )
 
 
-def load_data(FileName: str, mode: str) -> pd.DataFrame:
+def load_data(FileName: str, mode: str, strict: bool = False) -> pd.DataFrame:
     """Load a table from a local CSV file or from BigQuery.
 
     Args:
         FileName (str): Table name.
         mode (str): 'local' or 'bq'.
+        strict (bool): Raise when the table exists but cannot be read. By default,
+            the error is printed and the table comes back empty.
 
     Returns:
-        pd.DataFrame: The table.
+        pd.DataFrame: The table, empty if it does not exist.
     """
     if mode == "local":
         path: str = f"{databases_path}{FileName}.csv"
@@ -452,6 +457,8 @@ def load_data(FileName: str, mode: str) -> pd.DataFrame:
                 df: pd.DataFrame = pd.read_csv(path, low_memory=False)
                 return df
             except Exception as e:
+                if strict:
+                    raise
                 print(f"Error loading local file {path}: {e}")
             return pd.DataFrame()
     elif mode == "bq":
@@ -464,6 +471,8 @@ def load_data(FileName: str, mode: str) -> pd.DataFrame:
             print(f"✅ Loaded {len(df_existing)} rows from {table_id}")
             return df_existing
         except Exception as e:
+            if strict and not isinstance(e, NotFound):
+                raise
             print(f"❌ Could not load existing data from BigQuery: {e}")
             return pd.DataFrame()
     return pd.DataFrame()

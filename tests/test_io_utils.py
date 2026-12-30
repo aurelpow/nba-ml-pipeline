@@ -37,6 +37,7 @@ OUTPUT_TABLES = {
     "model_training_metrics_df",
     "nba_model_evaluation",
     "nba_model_evaluation_detail",
+    "nba_discord_cards",
 }
 
 
@@ -351,6 +352,19 @@ class TestModelBucketGuard(unittest.TestCase):
             _check_model_bucket("legacy-bucket")
         with env():
             _check_model_bucket("legacy-bucket")
+
+
+class TestStrictLoad(unittest.TestCase):
+    @patch("common.io_utils.bigquery.Client")
+    def test_bigquery(self, mock_client):
+        """A missing table is empty. Another error is raised, only if strict."""
+        list_rows = mock_client.return_value.list_rows
+        list_rows.side_effect = NotFound("no table")
+        self.assertTrue(load_data(PredictionsFileName, mode="bq", strict=True).empty)
+        list_rows.side_effect = ConnectionError("network")
+        self.assertTrue(load_data(PredictionsFileName, mode="bq").empty)
+        with self.assertRaises(ConnectionError):
+            load_data(PredictionsFileName, mode="bq", strict=True)
 
 
 class TestNoHardcodedDataset(unittest.TestCase):

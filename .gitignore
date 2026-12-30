@@ -27,6 +27,8 @@ __pycache__/
 *.so
 # database files 
 databases/*.csv 
+# Cards rendered without a webhook
+databases/cards/
 
 # .github folder 
 .github/ 
